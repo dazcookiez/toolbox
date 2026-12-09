@@ -1,4 +1,4 @@
-"""Reinstallation de RetailForce Fiscal Webservice (version cible 1.11.2).
+"""Reinstallation de RetailForce Fiscal Webservice (version cible 1.11.23.8686).
 
 Pipeline :
   1) Detection version actuelle via registre (HKLM Uninstall x64 + WOW6432Node)
@@ -6,7 +6,7 @@ Pipeline :
   3) Suppression des dossiers residuels :
        C:\\Program Files\\RetailForce
        C:\\ProgramData\\RetailForce
-  4) Telechargement du MSI 1.11.2 depuis retailforce.cloud
+  4) Telechargement du MSI 1.11.23.8686 depuis retailforce.cloud
   5) Installation silencieuse via msiexec /i ... /quiet /norestart
 
 Pre-requis : admin (msiexec en silent + suppression Program Files = elevation requise).
@@ -28,23 +28,23 @@ from ._common import (
 from ._compat import os_architecture
 
 
-RETAILFORCE_TARGET_VERSION = "1.11.21.7255"
+RETAILFORCE_TARGET_VERSION = "1.11.23.8686"
 
 # Un installeur par architecture. La cle correspond a la valeur renvoyee par
 # _compat.os_architecture() : on propose par defaut celle du poste, tout en
 # laissant l'utilisateur forcer l'autre depuis l'interface (certains postes
 # 64 bits hebergent un Vega 32 bits, et inversement).
 _RETAILFORCE_BASE = (
-    "https://retailforce.cloud/downloads/Version%201.11.21/Setup%20FiscalService/"
+    "https://retailforce.cloud/downloads/Version%201.11.23/Setup%20FiscalService/"
 )
 RETAILFORCE_MSI = {
     "x64": {
-        "url": _RETAILFORCE_BASE + "SetupFiscalWebservice.x64.1.11.21.7255.msi",
-        "filename": "SetupFiscalWebservice.x64.1.11.21.7255.msi",
+        "url": _RETAILFORCE_BASE + "SetupFiscalWebservice.x64.1.11.23.8686.msi",
+        "filename": "SetupFiscalWebservice.x64.1.11.23.8686.msi",
     },
     "x86": {
-        "url": _RETAILFORCE_BASE + "SetupFiscalWebservice.x86.1.11.21.7255.msi",
-        "filename": "SetupFiscalWebservice.x86.1.11.21.7255.msi",
+        "url": _RETAILFORCE_BASE + "SetupFiscalWebservice.x86.1.11.23.8686.msi",
+        "filename": "SetupFiscalWebservice.x86.1.11.23.8686.msi",
     },
 }
 
