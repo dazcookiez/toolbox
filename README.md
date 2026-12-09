@@ -8,7 +8,7 @@
 
 <br>
 
-[![Version](https://img.shields.io/badge/version-5.0.3-0a246a?style=for-the-badge&labelColor=1a1a1a)](#journal-des-versions)
+[![Version](https://img.shields.io/badge/version-5.0.4-0a246a?style=for-the-badge&labelColor=1a1a1a)](#journal-des-versions)
 [![Windows](https://img.shields.io/badge/Windows_7_SP1_→_11-0078d6?style=for-the-badge&logo=windows&logoColor=white&labelColor=1a1a1a)](#les-deux-builds)
 [![Python](https://img.shields.io/badge/Python_3.12_/_3.8-3776ab?style=for-the-badge&logo=python&logoColor=white&labelColor=1a1a1a)](#architecture)
 
@@ -570,8 +570,8 @@ self.logger.error("Échec de l'opération")
 | Description du fichier | `vega toolbox` |
 | Société | `Zucchetti` |
 | Nom du produit | `Vega Toolbox` |
-| Version du fichier | `5.0.3.0` |
-| Version du produit | `5.0.3` |
+| Version du fichier | `5.0.4.0` |
+| Version du produit | `5.0.4` |
 | Copyright | `© Zucchetti` |
 | Langue | `Français (France)` |
 | Nom de fichier original | `vega_toolbox.exe` |
@@ -584,6 +584,7 @@ self.logger.error("Échec de l'opération")
 
 | Version | Faits marquants |
 |:-:|:--|
+| **5.0.4** | **RetailForce** 1.11.21.7255 → 1.11.23.8686 (x64 + x86), toujours téléchargé depuis `retailforce.cloud` |
 | **5.0.3** | **Racine Vega manuelle** : bouton **Choisir...** sur l'Accueil (dossier VegaCS ou dossier de la base), proposé aussi quand aucune base ou plusieurs bases sont détectées ; choix mémorisé et appliqué à tout l'outil (Migration, Nettoyage, Téléchargement, HFSQL, audit). Nouvel onglet **Nomserve** : lecture du `nomserve.txt` et création / édition du format V6 pré-rempli. **Migration** : bouton « Forcer la fermeture » des fichiers ouverts dans la base |
 | **5.0.2** | **Téléchargement** : nouveau canal **VEGA6 BETA** (`VEGA6/PROD/BETA/`) listé à côté de PROD, extraction automatique dans `vega.dos\V6`. **Reprise du projet sur GitHub** : auto-mise à jour via GitHub Releases avec vérification SHA-256, nom d'exe fixe `vega_toolbox.exe` rétabli, build et publication des 3 binaires par GitHub Actions. Contact support : Cristian. *Postes en 5.0.0 / 5.0.1 : mise à jour manuelle unique* |
 | **5.0.1** | **RetailForce** 1.11.2 → 1.11.21.7255 (x64 + x86). **Login** : règle locale `!…!` (≥ 4 caractères) à la place de `CryptoTools.dll` — temporaire |
