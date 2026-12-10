@@ -43,6 +43,7 @@ from .tabs.firewall import FirewallTab
 from .tabs.fixed_ip import FixedIPTab
 from .tabs.impressions import ImpressionsTab
 from .tabs.hfsql import HfsqlTab
+from .tabs.maintenance import MaintenanceTab
 from .tabs.cerberit import CerberitTab
 from .tabs.migration import MigrationTab
 from .tabs.nomserve import NomserveTab
@@ -402,6 +403,7 @@ class VegaToolApp(TaskRunnerMixin, StatusBarMixin, tk.Tk):
         self._register_module("download", CompactDownloadTab)
         self._register_module("pc_info", PcInfoTab)
         self._register_module("hfsql", HfsqlTab)
+        self._register_module("maintenance", MaintenanceTab)
         self._register_module("cerberit", CerberitTab)
         self._register_module("support", SupportTab)
 
@@ -506,6 +508,7 @@ class VegaToolApp(TaskRunnerMixin, StatusBarMixin, tk.Tk):
         self.sidebar.add_entry("download", "Téléchargement", icon=self.icons.get("arrow_down"))
         self.sidebar.add_entry("pc_info", "Info PC", icon=self.icons.get("computer"))
         self.sidebar.add_entry("hfsql", "HFSQL Serveur", icon=self.icons.get("hfsql"))
+        self.sidebar.add_entry("maintenance", "MDP Maintenance", icon=self.icons.get("shield"))
         self.sidebar.add_entry("cerberit", "CerberIT", icon=self.icons.get("cerberit"))
 
         self.sidebar.add_separator(bottom=True)

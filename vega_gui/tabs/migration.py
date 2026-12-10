@@ -16,6 +16,11 @@ class MigrationTab(ttk.Frame):
         self.root_var = tk.StringVar(value=initial_root)
         self.json_var = tk.BooleanVar(value=False)
         self.hfsql_var = tk.BooleanVar(value=False)
+        # Case "aucun fichier ouvert dans la base" : cochee automatiquement par
+        # la verification de l'accueil (« Tout vérifier »). Par defaut True pour
+        # ne pas bloquer une base saine tant que la verif n'a pas tourne ; passe
+        # a False des qu'on detecte des fichiers/processus ouverts.
+        self.open_files_var = tk.BooleanVar(value=True)
         self.structure_var = tk.StringVar(value="À vérifier")
         self.firewall_var = tk.StringVar(value="À vérifier")
         self.firewall_ok = False
@@ -130,11 +135,13 @@ class MigrationTab(ttk.Frame):
         # nettoyage. Liste puis fermeture forcee apres confirmation.
         open_row = tk.Frame(prereq_frame, bg=WINDOW_BG)
         open_row.grid(row=2, column=0, sticky="ew", pady=(6, 0))
-        tk.Label(
+        tk.Checkbutton(
             open_row,
-            text="Fichiers ouverts dans la base (postes, vega.exe)",
+            text="Aucun fichier ouvert dans la base (postes, vega.exe)",
+            variable=self.open_files_var,
             bg=WINDOW_BG,
-        ).pack(side="left", padx=(4, 0))
+            activebackground=WINDOW_BG,
+        ).pack(side="left")
         self.open_files_button = tool_button(
             open_row,
             text="Forcer la fermeture",
@@ -278,6 +285,13 @@ class MigrationTab(ttk.Frame):
         finally:
             menu.grab_release()
 
+    def apply_open_files_status(self, data):
+        # Appele par l'accueil apres « Tout vérifier » : coche la case si la
+        # base est saine, la decoche si des fichiers/processus sont ouverts.
+        data = data or {}
+        total = len(data.get("files") or []) + len(data.get("processes") or [])
+        self.open_files_var.set(total == 0)
+
     def force_close_open_files(self):
         root = self.current_root()
         if not root:
@@ -323,6 +337,7 @@ class MigrationTab(ttk.Frame):
                     WARN_COLOR,
                 )
             else:
+                self.open_files_var.set(True)
                 self.app.set_status(f"{result['closed']} élément(s) fermé(s).", OK_COLOR)
             try:
                 self.app.audit.log_action(
@@ -517,7 +532,7 @@ class MigrationTab(ttk.Frame):
                 ERROR_COLOR,
             )
             return
-        if not self.json_var.get() or not self.hfsql_var.get():
+        if not self.json_var.get() or not self.hfsql_var.get() or not self.open_files_var.get():
             self.app.set_status("Cochez tous les prérequis utilisateur avant de lancer la migration.", ERROR_COLOR)
             return
         allow_without_firewall = False

@@ -36,6 +36,7 @@ class HomeView(HomeChecksMixin, tk.Frame):
         self.structure_var = tk.StringVar(value=STATUS_UNKNOWN)
         self.hfsql_var = tk.StringVar(value=STATUS_UNKNOWN)
         self.json_var = tk.StringVar(value=STATUS_UNKNOWN)
+        self.openfiles_var = tk.StringVar(value=STATUS_UNKNOWN)
         self.vega_root_var = tk.StringVar(value=str(Path.cwd()))
         self.root_status_var = tk.StringVar(value="Cliquez sur « Tout vérifier » pour détecter.")
 
@@ -44,6 +45,7 @@ class HomeView(HomeChecksMixin, tk.Frame):
         self.structure_label = None
         self.hfsql_label = None
         self.json_label = None
+        self.openfiles_label = None
         self.root_value_label = None
         self.root_status_label = None
 
@@ -169,9 +171,10 @@ class HomeView(HomeChecksMixin, tk.Frame):
         self.structure_label = self._status_row(panel, 3, "Structure vega.dos\\V6", STATUS_UNKNOWN, MUTED_TEXT)
         self.hfsql_label = self._status_row(panel, 4, "Service HFSQL", STATUS_UNKNOWN, MUTED_TEXT)
         self.json_label = self._status_row(panel, 5, "JSON RetailForce", STATUS_UNKNOWN, MUTED_TEXT)
+        self.openfiles_label = self._status_row(panel, 6, "Fichiers ouverts base", STATUS_UNKNOWN, MUTED_TEXT)
 
         actions = tk.Frame(panel, bg=WINDOW_BG)
-        actions.grid(row=6, column=0, columnspan=2, sticky="ew", pady=(12, 0))
+        actions.grid(row=7, column=0, columnspan=2, sticky="ew", pady=(12, 0))
         tool_button(
             actions,
             text="Tout vérifier",
@@ -774,6 +777,11 @@ class HomeView(HomeChecksMixin, tk.Frame):
         self.hfsql_var.set(text)
         if self.hfsql_label:
             self.hfsql_label.configure(text=text, fg=color)
+
+    def set_openfiles_status(self, text, color):
+        self.openfiles_var.set(text)
+        if self.openfiles_label:
+            self.openfiles_label.configure(text=text, fg=color)
 
     def set_json_status(self, text, color):
         self.json_var.set(text)
