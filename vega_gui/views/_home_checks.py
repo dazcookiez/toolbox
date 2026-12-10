@@ -155,12 +155,51 @@ class HomeChecksMixin:
             self.set_json_status("Format inattendu", ERROR_COLOR)
             self._set_migration_var("json_var", False)
 
+    def check_openfiles(self):
+        root_value = self.vega_root_var.get().strip()
+        if not root_value or not Path(root_value).is_dir():
+            self.set_openfiles_status("Base non renseignée", MUTED_TEXT)
+            return
+        self.set_openfiles_status("Vérification...", WARN_COLOR)
+
+        def _on_err(exc):
+            # list_open leve si pas admin (ou lecture SMB impossible). On
+            # remonte un message court et on ne modifie PAS la case Migration :
+            # un echec de lecture ne doit pas bloquer la migration.
+            msg = (str(exc) or "").lower()
+            if "administrateur" in msg:
+                self.set_openfiles_status("Admin requis", WARN_COLOR)
+            else:
+                self.set_openfiles_status("Vérification impossible", ERROR_COLOR)
+
+        self.app.run_task(
+            "Vérification des fichiers ouverts (accueil)",
+            lambda: self.app.open_files.list_open(root_value),
+            on_success=self._on_openfiles_checked,
+            on_error=_on_err,
+            key="home_openfiles",
+        )
+
+    def _on_openfiles_checked(self, data):
+        data = data or {}
+        files = data.get("files") or []
+        procs = data.get("processes") or []
+        total = len(files) + len(procs)
+        if total == 0:
+            self.set_openfiles_status("Aucun fichier ouvert", OK_COLOR)
+        else:
+            self.set_openfiles_status(f"{total} élément(s) ouvert(s)", ERROR_COLOR)
+        # Propage a l'onglet Migration : coche/decoche la case "aucun fichier
+        # ouvert" et memorise le dernier etat pour la fermeture forcee.
+        self._propagate("migration", "apply_open_files_status", data)
+
     def check_all(self):
         self.check_firewall()
         self.check_impressions()
         self.check_structure()
         self.check_hfsql()
         self.check_json()
+        self.check_openfiles()
 
     def run_full_check(self):
         # Bouton manuel : detection racine + verification de tous les statuts.
