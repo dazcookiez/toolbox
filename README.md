@@ -8,7 +8,7 @@
 
 <br>
 
-[![Version](https://img.shields.io/badge/version-5.0.4-0a246a?style=for-the-badge&labelColor=1a1a1a)](#journal-des-versions)
+[![Version](https://img.shields.io/badge/version-5.0.5-0a246a?style=for-the-badge&labelColor=1a1a1a)](#journal-des-versions)
 [![Windows](https://img.shields.io/badge/Windows_7_SP1_→_11-0078d6?style=for-the-badge&logo=windows&logoColor=white&labelColor=1a1a1a)](#les-deux-builds)
 [![Python](https://img.shields.io/badge/Python_3.12_/_3.8-3776ab?style=for-the-badge&logo=python&logoColor=white&labelColor=1a1a1a)](#architecture)
 
@@ -471,13 +471,15 @@ GET https://github.com/dazcookiez/toolbox_releases/releases/latest/download/late
 <br>
 
 1. **Téléchargement** de l'asset dans `%TEMP%\vega_toolbox_update.exe` — rejeté si < 1 Mo ou si son SHA-256 diffère de `latest.json`.
-2. **Écriture et lancement détaché d'un batch**, puis `os._exit(0)` immédiat du
-   processus courant : sans finalisation Python, pour que le bootloader PyInstaller ne
-   survive pas au remplacement de l'exe sous lui — c'était la cause du popup
-   `Failed to load python312.dll` en post-update.
-3. **Le batch** attend, `taskkill /f`, déplace le nouveau binaire avec retry, force une
-   lecture complète (`type`) pour finaliser le scan Defender, relance l'application,
-   puis s'auto-supprime.
+2. **Échange de l'exe** : l'exe courant est renommé en `vega_toolbox.exe.old` (Windows
+   autorise le renommage d'un exe en cours d'exécution), le nouveau est posé à sa place.
+   Si la pose échoue, l'ancien exe est remis en place et une erreur s'affiche : le poste
+   reste utilisable.
+3. **Relance** de la nouvelle version (`os.startfile`, gère l'UAC) puis `os._exit(0)` du
+   processus courant. L'ancien bootloader PyInstaller garde son fichier (`.old`) intact,
+   donc pas de popup `Failed to load python312.dll`.
+4. **Au démarrage suivant**, la nouvelle version supprime le `.old` (et le batch des
+   versions ≤ 5.0.4 s'il traîne encore dans `%TEMP%`).
 
 Deux garde-fous : la mise à jour est réservée aux builds compilés (`sys.frozen`), et
 les exécutables nommés `*_dev.exe` sont exclus du check silencieux — pas question qu'un
@@ -570,8 +572,8 @@ self.logger.error("Échec de l'opération")
 | Description du fichier | `vega toolbox` |
 | Société | `Zucchetti` |
 | Nom du produit | `Vega Toolbox` |
-| Version du fichier | `5.0.4.0` |
-| Version du produit | `5.0.4` |
+| Version du fichier | `5.0.5.0` |
+| Version du produit | `5.0.5` |
 | Copyright | `© Zucchetti` |
 | Langue | `Français (France)` |
 | Nom de fichier original | `vega_toolbox.exe` |
@@ -584,6 +586,7 @@ self.logger.error("Échec de l'opération")
 
 | Version | Faits marquants |
 |:-:|:--|
+| **5.0.5** | **Mise à jour automatique** : plus de batch externe ni de fenêtres `ping` en boucle. L'exe courant est renommé en `.old`, le nouveau est posé à sa place et relancé ; le `.old` est supprimé au démarrage suivant, et l'ancien exe est remis en place si le remplacement échoue |
 | **5.0.4** | **RetailForce** 1.11.21.7255 → 1.11.23.8686 (x64 + x86), toujours téléchargé depuis `retailforce.cloud` |
 | **5.0.3** | **Racine Vega manuelle** : bouton **Choisir...** sur l'Accueil (dossier VegaCS ou dossier de la base), proposé aussi quand aucune base ou plusieurs bases sont détectées ; choix mémorisé et appliqué à tout l'outil (Migration, Nettoyage, Téléchargement, HFSQL, audit). Nouvel onglet **Nomserve** : lecture du `nomserve.txt` et création / édition du format V6 pré-rempli. **Migration** : bouton « Forcer la fermeture » des fichiers ouverts dans la base |
 | **5.0.2** | **Téléchargement** : nouveau canal **VEGA6 BETA** (`VEGA6/PROD/BETA/`) listé à côté de PROD, extraction automatique dans `vega.dos\V6`. **Reprise du projet sur GitHub** : auto-mise à jour via GitHub Releases avec vérification SHA-256, nom d'exe fixe `vega_toolbox.exe` rétabli, build et publication des 3 binaires par GitHub Actions. Contact support : Cristian. *Postes en 5.0.0 / 5.0.1 : mise à jour manuelle unique* |
