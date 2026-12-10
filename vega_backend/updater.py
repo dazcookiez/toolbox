@@ -9,9 +9,9 @@ Pipeline :
   1. check() lit releases/latest/download/latest.json (simple redirection
      GitHub, pas de limite de l'API REST) -> version + empreinte attendue
   2. download_and_apply() telecharge l'exe de CETTE version, verifie son
-     SHA-256, puis spawn un batch externe qui attend la fermeture du process
-     courant, remplace l'exe et relance. Le caller (UI) doit appeler sys.exit
-     immediatement.
+     SHA-256, renomme l'exe courant en .old (permis par Windows meme en cours
+     d'execution), pose le nouveau a sa place et le lance. Le caller (UI) doit
+     quitter immediatement. Le .old est supprime au demarrage suivant.
 
 Un exe dont l'empreinte ne correspond pas a latest.json n'est jamais applique.
 
@@ -22,7 +22,6 @@ import hashlib
 import json
 import re
 import shutil
-import subprocess
 import sys
 import tempfile
 from pathlib import Path
@@ -135,8 +134,8 @@ class UpdateChecker:
         return result
 
     def download_and_apply(self, on_progress=None):
-        # Pipeline: download nouvel exe -> ecrit batch -> spawn batch -> caller fait sys.exit(0).
-        # Le caller (UI) doit appeler sys.exit immediatement apres pour liberer le fichier.
+        # Pipeline: download -> verif SHA-256 -> swap exe (.old) -> lance le nouveau.
+        # Le caller (UI) doit quitter immediatement apres.
         notify = on_progress or (lambda _step, _msg: None)
 
         if not self.is_frozen():
@@ -183,42 +182,88 @@ class UpdateChecker:
             )
 
         current_exe = Path(sys.executable)
-        notify("apply", "Lancement du remplacement...")
-        bat_path = self._write_apply_script(target, current_exe)
-        DETACHED_PROCESS = 0x00000008
-        CREATE_NEW_PROCESS_GROUP = 0x00000200
-        CREATE_NO_WINDOW = 0x08000000
-        SW_HIDE = 0
-        startupinfo = subprocess.STARTUPINFO()
-        startupinfo.dwFlags |= subprocess.STARTF_USESHOWWINDOW
-        startupinfo.wShowWindow = SW_HIDE
-        subprocess.Popen(
-            ["cmd", "/c", str(bat_path)],
-            creationflags=DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW,
-            startupinfo=startupinfo,
-            close_fds=True,
-        )
+        notify("apply", "Remplacement de l'executable...")
+        self._swap_executable(target, current_exe)
+        notify("apply", "Relance de la nouvelle version...")
+        self._launch(current_exe)
 
     @staticmethod
-    def _write_apply_script(source_exe, target_exe):
-        # Batch : 1) attend 2s, 2) tue ancien process, 3) move avec retry,
-        # 4) pre-warm via type (force AV scan), 5) relance, 6) self-delete.
-        bat = Path(tempfile.gettempdir()) / "vega_toolbox_apply_update.bat"
-        script = (
-            "@echo off\r\n"
-            "ping -n 3 127.0.0.1 > nul\r\n"
-            f'taskkill /f /im "{Path(target_exe).name}" > nul 2>&1\r\n'
-            "ping -n 2 127.0.0.1 > nul\r\n"
-            ":retry\r\n"
-            f'move /y "{source_exe}" "{target_exe}" > nul 2>&1\r\n'
-            "if errorlevel 1 (\r\n"
-            "  ping -n 2 127.0.0.1 > nul\r\n"
-            "  goto retry\r\n"
-            ")\r\n"
-            f'type "{target_exe}" > nul 2>&1\r\n'
-            "ping -n 4 127.0.0.1 > nul\r\n"
-            f'start "" "{target_exe}"\r\n'
-            'del "%~f0"\r\n'
-        )
-        bat.write_text(script, encoding="utf-8")
-        return bat
+    def _swap_executable(new_exe, current_exe):
+        # Windows autorise a RENOMMER un exe en cours d'execution (pas a le
+        # supprimer ni a l'ecraser). On renomme donc l'exe courant en .old,
+        # on pose le nouveau a sa place, et le .old est supprime au prochain
+        # demarrage (cleanup_previous_update). Plus de batch externe : l'ancien
+        # batch tournait dans une boucle "move / ping" infinie des que le move
+        # echouait (chemin avec accents mal lu par cmd, fichier source absent,
+        # exe verrouille...), ce qui ouvrait une fenetre ping apres l'autre.
+        current_exe = Path(current_exe)
+        old_exe = current_exe.with_name(current_exe.name + OLD_SUFFIX)
+        try:
+            if old_exe.exists():
+                old_exe.unlink()
+        except OSError as exc:
+            raise OperationError(
+                f"Impossible de supprimer l'ancienne sauvegarde {old_exe.name} : {exc}"
+            ) from exc
+        try:
+            current_exe.rename(old_exe)
+        except OSError as exc:
+            raise OperationError(
+                f"Impossible de renommer {current_exe.name} (dossier en lecture seule "
+                f"ou droits insuffisants ?) : {exc}"
+            ) from exc
+        try:
+            # shutil.move gere le cas %TEMP% et exe sur des volumes differents.
+            shutil.move(str(new_exe), str(current_exe))
+        except Exception as exc:
+            # Rollback : on remet l'exe d'origine en place, le poste reste utilisable.
+            try:
+                if current_exe.exists():
+                    current_exe.unlink()
+                old_exe.rename(current_exe)
+            except OSError:
+                pass
+            raise OperationError(f"Remplacement de l'executable echoue : {exc}") from exc
+
+    @staticmethod
+    def _launch(exe_path):
+        # os.startfile passe par ShellExecute : gere l'elevation UAC (uac_admin)
+        # la ou CreateProcess echouerait (ERROR_ELEVATION_REQUIRED).
+        import os
+        try:
+            os.startfile(str(exe_path))
+        except OSError as exc:
+            raise OperationError(
+                f"Mise a jour installee mais relance impossible : {exc}. "
+                "Relancez Vega Toolbox manuellement."
+            ) from exc
+
+
+OLD_SUFFIX = ".old"
+
+
+def cleanup_previous_update(logger=None):
+    # Appele au demarrage : supprime l'exe .old laisse par la mise a jour
+    # precedente (encore verrouille tant que l'ancien process n'a pas fini de
+    # sortir : on reessaie quelques fois, sans jamais bloquer) et le batch des
+    # versions <= 5.0.4 s'il traine encore dans %TEMP%.
+    import time
+    if not getattr(sys, "frozen", False):
+        return
+    old_exe = Path(sys.executable + OLD_SUFFIX)
+    for _ in range(10):
+        if not old_exe.exists():
+            break
+        try:
+            old_exe.unlink()
+            break
+        except OSError:
+            time.sleep(1)
+    else:
+        if logger is not None:
+            logger.warn(f"Ancien executable non supprime : {old_exe}")
+    for stale in ("vega_toolbox_apply_update.bat", "vega_toolbox_update.exe"):
+        try:
+            (Path(tempfile.gettempdir()) / stale).unlink()
+        except OSError:
+            pass

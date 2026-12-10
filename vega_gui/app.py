@@ -20,6 +20,7 @@ from vega_backend import (
     SmtpTestManager,
     ToolLogger,
     UpdateChecker,
+    cleanup_previous_update,
     ensure_defender_exclusions,
     is_admin,
 )
@@ -124,6 +125,12 @@ class VegaToolApp(TaskRunnerMixin, StatusBarMixin, tk.Tk):
         )
         self.updater = UpdateChecker(self.logger, APP_VERSION)
         self._update_in_progress = False
+        # Supprime l'exe .old laisse par la derniere mise a jour (thread : peut
+        # attendre quelques secondes que l'ancien process ait fini de sortir).
+        import threading as _threading
+        _threading.Thread(
+            target=cleanup_previous_update, args=(self.logger,), daemon=True
+        ).start()
         # Ajoute %TEMP%\\_MEI* a l'exclusion Windows Defender pour eviter
         # le popup "Failed to load python312.dll" pendant les auto-updates.
         # Idempotent : Add-MpPreference ignore les chemins deja presents.
@@ -861,8 +868,7 @@ class VegaToolApp(TaskRunnerMixin, StatusBarMixin, tk.Tk):
             self.event_queue.put(("log", message, "info"))
 
         def on_success(_result):
-            # Le batch de remplacement a ete spawn detache : on doit liberer
-            # le fichier .exe en quittant immediatement.
+            # Le nouvel exe est deja en place et lance : on quitte tout de suite.
             self.set_status("Mise a jour : redemarrage...", OK_COLOR)
             self.after(500, self._exit_for_update)
 
@@ -879,11 +885,10 @@ class VegaToolApp(TaskRunnerMixin, StatusBarMixin, tk.Tk):
         )
 
     def _exit_for_update(self):
-        # Sauvegarde la geometrie comme un close normal puis quitte le process pour
-        # que le batch detache puisse remplacer le .exe (file lock libere).
-        # os._exit : sort sans finalisation Python ni atexit ; evite que le bootloader
-        # PyInstaller reste en vie pendant que le batch remplace le .exe sous lui
-        # (cause du popup "Failed to load python312.dll" en post-update).
+        # Sauvegarde la geometrie comme un close normal puis quitte le process :
+        # la nouvelle version est deja lancee, et l'exe .old (l'ancien) sera
+        # supprime par elle des que ce process aura disparu.
+        # os._exit : sort sans finalisation Python ni atexit.
         try:
             self._on_close()
         except Exception:

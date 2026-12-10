@@ -22,7 +22,7 @@ from .impressions import ImpressionsManager
 from .notepad import NotepadInstallerManager
 from .retailforce import RETAILFORCE_TARGET_VERSION, RetailForceManager
 from .smtp import SmtpTestManager
-from .updater import UpdateChecker
+from .updater import UpdateChecker, cleanup_previous_update
 from .defender import ensure_exclusions as ensure_defender_exclusions
 
 __all__ = [
@@ -44,5 +44,6 @@ __all__ = [
     "RetailForceManager",
     "SmtpTestManager",
     "UpdateChecker",
+    "cleanup_previous_update",
     "ensure_defender_exclusions",
 ]
