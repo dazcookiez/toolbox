@@ -8,7 +8,7 @@
 
 <br>
 
-[![Version](https://img.shields.io/badge/version-5.0.5-0a246a?style=for-the-badge&labelColor=1a1a1a)](#journal-des-versions)
+[![Version](https://img.shields.io/badge/version-5.0.6-0a246a?style=for-the-badge&labelColor=1a1a1a)](#journal-des-versions)
 [![Windows](https://img.shields.io/badge/Windows_7_SP1_→_11-0078d6?style=for-the-badge&logo=windows&logoColor=white&labelColor=1a1a1a)](#les-deux-builds)
 [![Python](https://img.shields.io/badge/Python_3.12_/_3.8-3776ab?style=for-the-badge&logo=python&logoColor=white&labelColor=1a1a1a)](#architecture)
 
@@ -572,8 +572,8 @@ self.logger.error("Échec de l'opération")
 | Description du fichier | `vega toolbox` |
 | Société | `Zucchetti` |
 | Nom du produit | `Vega Toolbox` |
-| Version du fichier | `5.0.5.0` |
-| Version du produit | `5.0.5` |
+| Version du fichier | `5.0.6.0` |
+| Version du produit | `5.0.6` |
 | Copyright | `© Zucchetti` |
 | Langue | `Français (France)` |
 | Nom de fichier original | `vega_toolbox.exe` |
@@ -586,6 +586,7 @@ self.logger.error("Échec de l'opération")
 
 | Version | Faits marquants |
 |:-:|:--|
+| **5.0.6** | **Fichiers ouverts** : la détection des fichiers de la base ouverts par les postes (partage réseau) ou un `vega.exe` local est désormais intégrée au **« Tout vérifier »** de l'Accueil (ligne *Fichiers ouverts base*), et apparaît dans **Migration** comme la case **« Aucun fichier ouvert dans la base »** qui se coche automatiquement et devient un prérequis au lancement. Nouvel onglet **MDP Maintenance** : génération d'un mot de passe d'Identification Maintenance Vega (accès hotline) — identifiant + durée → **Générer** / **Copier** |
 | **5.0.5** | **Mise à jour automatique** : plus de batch externe ni de fenêtres `ping` en boucle. L'exe courant est renommé en `.old`, le nouveau est posé à sa place et relancé ; le `.old` est supprimé au démarrage suivant, et l'ancien exe est remis en place si le remplacement échoue |
 | **5.0.4** | **RetailForce** 1.11.21.7255 → 1.11.23.8686 (x64 + x86), toujours téléchargé depuis `retailforce.cloud` |
 | **5.0.3** | **Racine Vega manuelle** : bouton **Choisir...** sur l'Accueil (dossier VegaCS ou dossier de la base), proposé aussi quand aucune base ou plusieurs bases sont détectées ; choix mémorisé et appliqué à tout l'outil (Migration, Nettoyage, Téléchargement, HFSQL, audit). Nouvel onglet **Nomserve** : lecture du `nomserve.txt` et création / édition du format V6 pré-rempli. **Migration** : bouton « Forcer la fermeture » des fichiers ouverts dans la base |
