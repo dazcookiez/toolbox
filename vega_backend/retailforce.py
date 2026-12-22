@@ -14,16 +14,20 @@ Les boutons de l'accueil se contentent ensuite de :
 
 La version installee est lue dans le registre (cles Uninstall x64 + WOW6432Node).
 """
+import json
 import re
+import shutil
 import subprocess
+import tempfile
 from pathlib import Path
+from urllib.request import Request, urlopen
 
 try:
     import winreg
 except ImportError:  # hors Windows (tests unitaires)
     winreg = None
 
-from ._common import OperationError
+from ._common import CREATE_NO_WINDOW, OperationError, handle_remove_readonly, is_admin
 
 # Equivaut a _common.V6_TARGET_REL, ecrit en deux morceaux pour rester portable.
 V6_TARGET_REL = Path("vega.dos") / "V6"
@@ -88,6 +92,38 @@ def find_rf_package(vega_root):
     }
 
 
+# Le service RF publie sa definition Swagger en local : "info.version" y donne
+# la version complete (ex. 1.12.0.8696), le registre MSI n'en donne que 3
+# morceaux (1.12.8696).
+RF_SWAGGER_URL = "http://localhost:7678/swagger/v1/swagger.json"
+
+# Dossiers supprimes par "Desinstaller" (procedure : desinstaller depuis le
+# panneau de configuration puis supprimer RetailForce dans Program Files et
+# ProgramData). ProgramData contient les journaux du service.
+RETAILFORCE_LEFTOVER_PATHS = [
+    Path(r"C:\Program Files\RetailForce"),
+    Path(r"C:\ProgramData\RetailForce"),
+]
+
+
+def local_copy(folder):
+    """Copie le dossier du paquet RF dans %TEMP%\\VegaToolbox et renvoie la copie.
+
+    Le programme de mise a jour RF (script PowerShell compile) construit le
+    chemin du MSI a partir du dossier courant : lance depuis un partage
+    (\\\\serveur\\...), PowerShell renvoie "Microsoft.PowerShell.Core\\FileSystem::\\\\..."
+    et msiexec recoit un chemin invalide (desinstallation OK, reinstallation
+    ratee). On travaille donc toujours depuis une copie locale.
+    """
+    folder = Path(folder)
+    target = Path(tempfile.gettempdir()) / "VegaToolbox" / folder.name
+    if target.exists():
+        shutil.rmtree(target, onerror=handle_remove_readonly)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copytree(folder, target)
+    return target
+
+
 class RetailForceManager:
     def __init__(self, logger):
         self.logger = logger
@@ -109,9 +145,25 @@ class RetailForceManager:
         return None
 
     def installed_version(self):
-        # Version installee pour l'accueil : "1.11.23.8686", ou None si absent.
+        # Version installee pour l'accueil, ou None si absent. Source 1 : la
+        # page Swagger du service (version complete, ex. 1.12.0.8696). Si le
+        # service ne repond pas (arrete, en cours de demarrage), on lit le
+        # registre : il ne faut pas afficher "Non installe" a tort.
+        version = self.swagger_version()
+        if version:
+            return version
         info = self.detect_installed()
         return info["version"] if info else None
+
+    def swagger_version(self, timeout=3):
+        try:
+            req = Request(RF_SWAGGER_URL, headers={"Accept": "application/json"})
+            with urlopen(req, timeout=timeout) as resp:
+                data = json.loads(resp.read().decode("utf-8", errors="ignore"))
+            version = str((data.get("info") or {}).get("version") or "").strip()
+            return version or None
+        except Exception:
+            return None
 
     def _scan_uninstall_key(self, hive, base_path):
         try:
@@ -172,9 +224,11 @@ class RetailForceManager:
         msi = package["msi"]
         if not msi or not msi.is_file():
             raise OperationError(f"Aucun installeur .msi trouvé dans {package['folder']}.")
+        local = self._local_copy(package)
+        msi = local / msi.name
         self.logger.info(f"Lancement de l'installeur RetailForce : {msi}")
         try:
-            subprocess.Popen(["msiexec", "/i", str(msi)], cwd=str(package["folder"]))
+            subprocess.Popen(["msiexec", "/i", str(msi)], cwd=str(local))
         except Exception as exc:
             raise OperationError(f"Impossible de lancer {msi.name} : {exc}") from exc
         return package
@@ -186,9 +240,74 @@ class RetailForceManager:
         updater = package["updater"]
         if not updater or not updater.is_file():
             raise OperationError(f"Aucun programme de mise à jour (.exe) trouvé dans {package['folder']}.")
+        local = self._local_copy(package)
+        updater = local / updater.name
         self.logger.info(f"Lancement de la mise à jour RetailForce (admin) : {updater}")
-        _run_as_admin(updater, cwd=package["folder"])
+        _run_as_admin(updater, cwd=local)
         return package
+
+    def _local_copy(self, package):
+        try:
+            local = local_copy(package["folder"])
+        except Exception as exc:
+            raise OperationError(f"Copie locale du paquet RetailForce impossible : {exc}") from exc
+        self.logger.info(f"Paquet RetailForce copié en local : {local}")
+        return local
+
+    # ------------------------- Desinstallation -------------------
+
+    def uninstall(self, on_progress=None):
+        # Procedure : desinstallation (equivalent panneau de configuration,
+        # msiexec /x en silencieux) puis suppression des dossiers RetailForce
+        # de Program Files et ProgramData. Requiert l'administrateur.
+        if not is_admin():
+            raise OperationError(
+                "La désinstallation RetailForce requiert de lancer la toolbox en administrateur."
+            )
+        notify = on_progress or (lambda _msg: None)
+        existing = self.detect_installed()
+        if existing:
+            notify(f"Désinstallation de {existing['display_name']} {existing['version']}...")
+            self._msi_uninstall(existing)
+        else:
+            notify("RetailForce n'apparaît pas dans les programmes installés.")
+        notify("Suppression des dossiers RetailForce...")
+        removed, failed = [], []
+        for path in RETAILFORCE_LEFTOVER_PATHS:
+            if not path.exists():
+                continue
+            try:
+                shutil.rmtree(path, onerror=handle_remove_readonly)
+                removed.append(str(path))
+                self.logger.info(f"Dossier supprimé : {path}")
+            except Exception as exc:
+                failed.append(f"{path} ({exc})")
+                self.logger.warn(f"Suppression incomplète {path} : {exc}")
+        return {
+            "previous_version": existing["version"] if existing else None,
+            "removed": removed,
+            "failed": failed,
+        }
+
+    def _msi_uninstall(self, info):
+        key_name = info.get("key_name", "")
+        if not (key_name.startswith("{") and key_name.endswith("}")):
+            raise OperationError(
+                f"Code produit RetailForce introuvable ({key_name}). Désinstallez depuis le panneau de configuration."
+            )
+        cmd = ["msiexec", "/x", key_name, "/qn", "/norestart"]
+        self.logger.info(f"Commande désinstallation : {' '.join(cmd)}")
+        try:
+            result = subprocess.run(cmd, capture_output=True, text=True, timeout=600,
+                                    creationflags=CREATE_NO_WINDOW)
+        except subprocess.TimeoutExpired as exc:
+            raise OperationError("Désinstallation RetailForce : délai dépassé (10 minutes).") from exc
+        # 0 = OK, 3010 = OK redemarrage requis, 1605 = produit deja absent.
+        if result.returncode not in (0, 3010, 1605):
+            raise OperationError(
+                f"msiexec /x a renvoyé le code {result.returncode}. "
+                f"{(result.stderr or result.stdout or '').strip()}"
+            )
 
     def _require_package(self, vega_root):
         package = find_rf_package(vega_root)
@@ -217,6 +336,7 @@ def _run_as_admin(path, cwd=None):
 
 
 __all__ = [
+    "RETAILFORCE_LEFTOVER_PATHS",
     "RF_PACKAGE_PREFIX",
     "RetailForceManager",
     "find_rf_package",

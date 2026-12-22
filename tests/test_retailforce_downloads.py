@@ -91,6 +91,39 @@ class FindPackageTests(unittest.TestCase):
             self.assertIn("Téléchargement", str(ctx.exception))
 
 
+class SwaggerAndCopyTests(unittest.TestCase):
+    def test_swagger_version_preferred(self):
+        manager = retailforce.RetailForceManager(_Logger())
+        body = b'{"openapi": "3.0.4", "info": {"title": "RetailForce Fiscalisation Service", "version": "1.12.0.8696"}}'
+        with mock.patch.object(retailforce, "urlopen", lambda *_a, **_k: io.BytesIO(body)):
+            self.assertEqual(manager.installed_version(), "1.12.0.8696")
+
+    def test_registry_fallback_when_service_down(self):
+        manager = retailforce.RetailForceManager(_Logger())
+
+        def down(*_a, **_k):
+            raise OSError("refused")
+
+        with mock.patch.object(retailforce, "urlopen", down), \
+                mock.patch.object(manager, "detect_installed", return_value={"version": "1.12.8696"}):
+            self.assertEqual(manager.installed_version(), "1.12.8696")
+        with mock.patch.object(retailforce, "urlopen", down), \
+                mock.patch.object(manager, "detect_installed", return_value=None):
+            self.assertIsNone(manager.installed_version())
+
+    def test_local_copy(self):
+        with tempfile.TemporaryDirectory() as tmp, tempfile.TemporaryDirectory() as tmpdir:
+            src = Path(tmp) / "MAJ_RF_1.12"
+            src.mkdir()
+            (src / "UpdateAuto-RetailForceClient.exe").write_bytes(b"e")
+            with mock.patch.object(retailforce.tempfile, "gettempdir", return_value=tmpdir):
+                first = retailforce.local_copy(src)
+                second = retailforce.local_copy(src)  # remplace la copie precedente
+            self.assertEqual(first, second)
+            self.assertEqual(first, Path(tmpdir) / "VegaToolbox" / "MAJ_RF_1.12")
+            self.assertTrue((first / "UpdateAuto-RetailForceClient.exe").is_file())
+
+
 class LatestItemsTests(unittest.TestCase):
     def test_latest_v6_and_rf(self):
         manager = downloads.DownloadManager(_Logger())

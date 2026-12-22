@@ -64,6 +64,7 @@ class HomeView(HomeChecksMixin, tk.Frame):
         self.retailforce_status_label = None
         self.retailforce_button = None
         self.retailforce_update_button = None
+        self.retailforce_uninstall_button = None
         self.retailforce_version_var = tk.StringVar(value=STATUS_UNKNOWN)
         self.retailforce_version_label = None
 
@@ -280,9 +281,20 @@ class HomeView(HomeChecksMixin, tk.Frame):
         )
         self.retailforce_update_button.grid(row=1, column=0, sticky="ew", pady=(4, 0))
 
+        self.retailforce_uninstall_button = tool_button(
+            rf_cell,
+            text="Désinstaller RetailForce",
+            command=self.uninstall_retailforce,
+            image=self.app.icons.get("bin"),
+            anchor="w",
+            padx=10,
+            pady=6,
+        )
+        self.retailforce_uninstall_button.grid(row=2, column=0, sticky="ew", pady=(4, 0))
+
         # Version installee : texte neutre, pas de couleur ni de comparaison.
         version_box = tk.Frame(rf_cell, bg=WINDOW_BG)
-        version_box.grid(row=0, column=1, rowspan=2, sticky="ns", padx=(8, 0))
+        version_box.grid(row=0, column=1, rowspan=3, sticky="ns", padx=(8, 0))
         tk.Label(
             version_box,
             text="Version installée",
@@ -458,6 +470,66 @@ class HomeView(HomeChecksMixin, tk.Frame):
             "retailforce_update",
             status="success",
             details={"package": str(package["folder"]), "exe": name},
+        )
+
+    def uninstall_retailforce(self):
+        # Procedure : desinstaller depuis le panneau de configuration, puis
+        # supprimer RetailForce dans Program Files et ProgramData.
+        from vega_backend.retailforce import RETAILFORCE_LEFTOVER_PATHS
+
+        try:
+            current = self.app.retailforce.detect_installed()
+        except Exception:
+            current = None
+        what = (
+            f"{current['display_name']} {current['version']}" if current
+            else "RetailForce (non trouvé dans les programmes installés)"
+        )
+        folders = "\n".join(f"  • {p}" for p in RETAILFORCE_LEFTOVER_PATHS)
+        if not self.app.confirm_action(
+            APP_TITLE,
+            f"Désinstaller {what} ?\n\n"
+            "Les dossiers suivants seront ensuite supprimés (configuration et "
+            f"journaux du service compris) :\n{folders}\n\nContinuer ?",
+        ):
+            return
+        if self.retailforce_uninstall_button:
+            self.retailforce_uninstall_button.configure(state="disabled")
+        self._set_retailforce_status("Désinstallation RetailForce...", ACCENT_BLUE)
+
+        def on_progress(message):
+            self.after(0, lambda m=message: self._set_retailforce_status(m, ACCENT_BLUE))
+
+        def on_success(result):
+            if self.retailforce_uninstall_button:
+                self.retailforce_uninstall_button.configure(state="normal")
+            if result.get("failed"):
+                self._set_retailforce_status(
+                    "Désinstallé, mais suppression incomplète : " + "; ".join(result["failed"]),
+                    ERROR_COLOR,
+                )
+            else:
+                self._set_retailforce_status("RetailForce désinstallé, dossiers supprimés.", OK_COLOR)
+            self.set_retailforce_version("Non installé")
+            self.app.set_status("RetailForce désinstallé.", OK_COLOR)
+            self.app.audit.log_action(
+                "retailforce_uninstall",
+                status="warning" if result.get("failed") else "success",
+                details=result,
+            )
+
+        def on_error(error):
+            if self.retailforce_uninstall_button:
+                self.retailforce_uninstall_button.configure(state="normal")
+            self._set_retailforce_status(f"Échec : {error}", ERROR_COLOR)
+            self.app.audit.log_action("retailforce_uninstall", status="failure", error=str(error))
+
+        self.app.run_task(
+            "Désinstallation RetailForce",
+            lambda: self.app.retailforce.uninstall(on_progress=on_progress),
+            on_success=on_success,
+            on_error=on_error,
+            key="retailforce_uninstall",
         )
 
     def _set_retailforce_status(self, text, color):
