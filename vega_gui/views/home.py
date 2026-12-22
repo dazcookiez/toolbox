@@ -475,8 +475,16 @@ class HomeView(HomeChecksMixin, tk.Frame):
     def uninstall_retailforce(self):
         # Procedure : desinstaller depuis le panneau de configuration, puis
         # supprimer RetailForce dans Program Files et ProgramData.
-        from vega_backend.retailforce import RETAILFORCE_LEFTOVER_PATHS
+        from vega_backend.retailforce import RETAILFORCE_LEFTOVER_PATHS, config_backup_root
 
+        base = self._rf_base()
+        if not base or not Path(base).is_dir():
+            self._set_retailforce_status(
+                "Choisissez d'abord la base Vega : la configuration RetailForce y est sauvegardée.",
+                ERROR_COLOR,
+            )
+            return
+        backup_dir = config_backup_root(base) / "RetailForce_Config_<date>"
         try:
             current = self.app.retailforce.detect_installed()
         except Exception:
@@ -489,8 +497,10 @@ class HomeView(HomeChecksMixin, tk.Frame):
         if not self.app.confirm_action(
             APP_TITLE,
             f"Désinstaller {what} ?\n\n"
-            "Les dossiers suivants seront ensuite supprimés (configuration et "
-            f"journaux du service compris) :\n{folders}\n\nContinuer ?",
+            f"1) Le dossier Config de RetailForce est d'abord copié dans :\n  {backup_dir}\n"
+            "2) RetailForce est désinstallé (comme depuis le panneau de configuration).\n"
+            f"3) Les dossiers suivants sont supprimés :\n{folders}\n\n"
+            "Si la copie de Config échoue, rien n'est désinstallé.\n\nContinuer ?",
         ):
             return
         if self.retailforce_uninstall_button:
@@ -509,7 +519,12 @@ class HomeView(HomeChecksMixin, tk.Frame):
                     ERROR_COLOR,
                 )
             else:
-                self._set_retailforce_status("RetailForce désinstallé, dossiers supprimés.", OK_COLOR)
+                saved = result.get("config_backup")
+                self._set_retailforce_status(
+                    "RetailForce désinstallé, dossiers supprimés."
+                    + (f" Config sauvegardée dans {saved}" if saved else " (aucun dossier Config à sauvegarder)"),
+                    OK_COLOR,
+                )
             self.set_retailforce_version("Non installé")
             self.app.set_status("RetailForce désinstallé.", OK_COLOR)
             self.app.audit.log_action(
@@ -526,7 +541,7 @@ class HomeView(HomeChecksMixin, tk.Frame):
 
         self.app.run_task(
             "Désinstallation RetailForce",
-            lambda: self.app.retailforce.uninstall(on_progress=on_progress),
+            lambda: self.app.retailforce.uninstall(base, on_progress=on_progress),
             on_success=on_success,
             on_error=on_error,
             key="retailforce_uninstall",

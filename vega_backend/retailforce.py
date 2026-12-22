@@ -15,6 +15,7 @@ Les boutons de l'accueil se contentent ensuite de :
 La version installee est lue dans le registre (cles Uninstall x64 + WOW6432Node).
 """
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -106,15 +107,187 @@ RETAILFORCE_LEFTOVER_PATHS = [
 ]
 
 
-def local_copy(folder):
-    """Copie le dossier du paquet RF dans %TEMP%\\VegaToolbox et renvoie la copie.
+def split_unc(path):
+    """"\\\\HOTE\\partage\\reste" -> ("HOTE", "partage", "reste") ; None si pas UNC."""
+    text = str(path).replace("/", "\\")
+    if not text.startswith("\\\\") or text.startswith("\\\\?\\"):
+        return None
+    parts = text[2:].split("\\")
+    if len(parts) < 2 or not parts[0] or not parts[1]:
+        return None
+    return parts[0], parts[1], "\\".join(p for p in parts[2:] if p)
+
+
+def local_share_target(path, local_names, shares):
+    """Chemin local equivalent d'un chemin UNC pointant sur CE poste.
+
+    local_names : noms qui designent ce poste (nom NetBIOS, FQDN, localhost...).
+    shares : {nom_partage_minuscule: dossier_local} (partages de ce poste).
+    Retourne un Path local, ou None si le chemin n'est pas UNC, vise un autre
+    poste ou un partage inconnu.
+    """
+    unc = split_unc(path)
+    if not unc:
+        return None
+    host, share, rest = unc
+    if host.lower() not in {n.lower() for n in local_names if n}:
+        return None
+    base = shares.get(share.lower())
+    if not base:
+        return None
+    return Path(base) / rest if rest else Path(base)
+
+
+def _local_host_names():
+    import socket
+
+    names = {"localhost", "127.0.0.1", "::1", "."}
+    for getter in (socket.gethostname, socket.getfqdn):
+        try:
+            name = getter()
+        except Exception:
+            continue
+        names.add(name)
+        names.add(name.split(".")[0])
+    if os.environ.get("COMPUTERNAME"):
+        names.add(os.environ["COMPUTERNAME"])
+    return names
+
+
+def _local_shares():
+    # Partages SMB de ce poste : HKLM\SYSTEM\CurrentControlSet\Services\
+    # LanmanServer\Shares, une valeur REG_MULTI_SZ par partage avec "Path=...".
+    shares = {}
+    if winreg is None:
+        return shares
+    try:
+        key = winreg.OpenKey(
+            winreg.HKEY_LOCAL_MACHINE,
+            r"SYSTEM\CurrentControlSet\Services\LanmanServer\Shares",
+        )
+    except OSError:
+        return shares
+    try:
+        index = 0
+        while True:
+            try:
+                name, value, _kind = winreg.EnumValue(key, index)
+            except OSError:
+                break
+            index += 1
+            lines = value if isinstance(value, (list, tuple)) else [str(value)]
+            for line in lines:
+                if str(line).lower().startswith("path="):
+                    shares[name.lower()] = str(line)[5:]
+                    break
+    finally:
+        winreg.CloseKey(key)
+    return shares
+
+
+def _unc_of_mapped_drive(path):
+    # Lecteur reseau (ex. Z:\...) -> chemin UNC via WNetGetConnectionW.
+    text = str(path)
+    if len(text) < 2 or text[1] != ":":
+        return None
+    try:
+        import ctypes
+
+        if ctypes.windll.kernel32.GetDriveTypeW(text[:2] + "\\") != 4:  # DRIVE_REMOTE
+            return None
+        buf = ctypes.create_unicode_buffer(1024)
+        size = ctypes.c_ulong(len(buf))
+        if ctypes.windll.mpr.WNetGetConnectionW(text[:2], buf, ctypes.byref(size)) != 0:
+            return None
+        return buf.value.rstrip("\\") + text[2:]
+    except Exception:
+        return None
+
+
+def resolve_local_folder(folder):
+    """Dossier local a utiliser pour lancer l'installeur / la MAJ RetailForce.
 
     Le programme de mise a jour RF (script PowerShell compile) construit le
     chemin du MSI a partir du dossier courant : lance depuis un partage
-    (\\\\serveur\\...), PowerShell renvoie "Microsoft.PowerShell.Core\\FileSystem::\\\\..."
-    et msiexec recoit un chemin invalide (desinstallation OK, reinstallation
-    ratee). On travaille donc toujours depuis une copie locale.
+    (\\\\serveur\\...), msiexec recoit "...\\Microsoft.PowerShell.Core\\FileSystem::\\\\..."
+    (desinstallation OK, reinstallation ratee). En production la toolbox
+    tourne sur le serveur : un partage de ce poste est converti en son dossier
+    local (\\\\SERVEUR\\vegacs\\BDD\\MAIN -> C:\\VEGACS\\BDD\\MAIN).
+
+    Retourne (dossier_local, deja_local). deja_local=False signifie que le
+    dossier est sur un autre poste : l'appelant en fait une copie locale.
     """
+    folder = Path(folder)
+    unc = str(folder) if split_unc(folder) else _unc_of_mapped_drive(folder)
+    if not unc:
+        return folder, True
+    local = local_share_target(unc, _local_host_names(), _local_shares())
+    if local is not None and local.is_dir():
+        return local, True
+    return folder, False
+
+
+def config_backup_root(vega_root):
+    # Les sauvegardes de Config vont dans <base>\vega.dos.
+    return Path(vega_root) / "vega.dos"
+
+
+def find_config_dirs():
+    # Dossier(s) Config de RetailForce (ex. C:\Program Files\RetailForce\
+    # Fiscal Webservice\Config). On cherche un niveau sous chaque dossier
+    # RetailForce pour suivre un eventuel renommage du sous-dossier.
+    found = []
+    for root in RETAILFORCE_LEFTOVER_PATHS:
+        if not root.is_dir():
+            continue
+        for candidate in [root / "Config", *root.glob("*/Config")]:
+            if candidate.is_dir():
+                found.append(candidate)
+    return found
+
+
+def backup_config(vega_root, now=None):
+    """Copie le(s) dossier(s) Config RF dans <base>\\vega.dos\\RetailForce_Config_<date>.
+
+    Chaque desinstallation cree un nouveau dossier date (une ancienne copie
+    n'est jamais ecrasee). Retourne le dossier de sauvegarde, ou None s'il n'y
+    avait rien a sauvegarder. Leve OperationError si la copie echoue.
+    """
+    import datetime
+
+    configs = find_config_dirs()
+    if not configs:
+        return None
+    if not vega_root or not Path(vega_root).is_dir():
+        raise OperationError(
+            "Choisissez la base Vega : la configuration RetailForce y est sauvegardée "
+            "(vega.dos) avant la désinstallation."
+        )
+    vega_dos = config_backup_root(vega_root)
+    if not vega_dos.is_dir():
+        raise OperationError(f"Dossier {vega_dos} introuvable : sauvegarde de la configuration impossible.")
+    stamp = (now or datetime.datetime.now()).strftime("%Y%m%d_%H%M%S")
+    target = vega_dos / f"RetailForce_Config_{stamp}"
+    suffix = 1
+    while target.exists():
+        suffix += 1
+        target = vega_dos / f"RetailForce_Config_{stamp}_{suffix}"
+    try:
+        for config in configs:
+            # Garde le chemin d'origine sous la sauvegarde :
+            # RetailForce_Config_<date>\Program Files\RetailForce\Fiscal Webservice\Config
+            relative = Path(*config.parts[1:]) if config.anchor else config
+            shutil.copytree(config, target / relative)
+    except Exception as exc:
+        raise OperationError(
+            f"Sauvegarde de la configuration RetailForce impossible ({exc}). "
+            "Désinstallation annulée, rien n'a été supprimé."
+        ) from exc
+    return target
+
+
+def local_copy(folder):
+    """Copie le dossier dans %TEMP%\\VegaToolbox (paquet sur un AUTRE poste)."""
     folder = Path(folder)
     target = Path(tempfile.gettempdir()) / "VegaToolbox" / folder.name
     if target.exists():
@@ -247,24 +420,38 @@ class RetailForceManager:
         return package
 
     def _local_copy(self, package):
+        # Dossier local du paquet : le dossier lui-meme, ou son chemin local
+        # si la base a ete ouverte via le partage de ce poste. Copie dans
+        # %TEMP% seulement si le paquet est sur un autre poste.
+        local, is_local = resolve_local_folder(package["folder"])
+        if is_local:
+            if local != package["folder"]:
+                self.logger.info(f"Paquet RetailForce lancé depuis son dossier local : {local}")
+            return local
         try:
             local = local_copy(package["folder"])
         except Exception as exc:
             raise OperationError(f"Copie locale du paquet RetailForce impossible : {exc}") from exc
-        self.logger.info(f"Paquet RetailForce copié en local : {local}")
+        self.logger.info(f"Paquet RetailForce sur un autre poste, copié en local : {local}")
         return local
 
     # ------------------------- Desinstallation -------------------
 
-    def uninstall(self, on_progress=None):
-        # Procedure : desinstallation (equivalent panneau de configuration,
-        # msiexec /x en silencieux) puis suppression des dossiers RetailForce
-        # de Program Files et ProgramData. Requiert l'administrateur.
+    def uninstall(self, vega_root, on_progress=None):
+        # Procedure : sauvegarde du dossier Config RF dans <base>\vega.dos,
+        # desinstallation (equivalent panneau de configuration, msiexec /x en
+        # silencieux) puis suppression des dossiers RetailForce de Program
+        # Files et ProgramData. Requiert l'administrateur. Si la sauvegarde
+        # echoue, rien n'est desinstalle ni supprime.
         if not is_admin():
             raise OperationError(
                 "La désinstallation RetailForce requiert de lancer la toolbox en administrateur."
             )
         notify = on_progress or (lambda _msg: None)
+        notify("Sauvegarde de la configuration RetailForce...")
+        backup = backup_config(vega_root)
+        if backup:
+            self.logger.info(f"Configuration RetailForce sauvegardée : {backup}")
         existing = self.detect_installed()
         if existing:
             notify(f"Désinstallation de {existing['display_name']} {existing['version']}...")
@@ -285,6 +472,7 @@ class RetailForceManager:
                 self.logger.warn(f"Suppression incomplète {path} : {exc}")
         return {
             "previous_version": existing["version"] if existing else None,
+            "config_backup": str(backup) if backup else None,
             "removed": removed,
             "failed": failed,
         }
@@ -337,6 +525,8 @@ def _run_as_admin(path, cwd=None):
 
 __all__ = [
     "RETAILFORCE_LEFTOVER_PATHS",
+    "backup_config",
+    "config_backup_root",
     "RF_PACKAGE_PREFIX",
     "RetailForceManager",
     "find_rf_package",

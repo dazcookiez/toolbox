@@ -124,6 +124,84 @@ class SwaggerAndCopyTests(unittest.TestCase):
             self.assertTrue((first / "UpdateAuto-RetailForceClient.exe").is_file())
 
 
+class LocalShareTests(unittest.TestCase):
+    SHARES = {"vegacs": "C:\\VEGACS", "users": "C:\\Users"}
+    NAMES = {"INFOMICROC", "infomicroc.local", "localhost"}
+
+    def test_split_unc(self):
+        self.assertEqual(
+            retailforce.split_unc("\\\\Infomicroc\\vegacs\\BDD\\MAIN"),
+            ("Infomicroc", "vegacs", "BDD\\MAIN"),
+        )
+        self.assertIsNone(retailforce.split_unc("C:\\VEGACS\\BDD"))
+        self.assertIsNone(retailforce.split_unc("\\\\?\\C:\\VEGACS"))
+
+    def test_share_on_this_pc_maps_to_local_folder(self):
+        local = retailforce.local_share_target(
+            "\\\\Infomicroc\\VEGACS\\BDD\\Claude DEDGE V5\\vega.dos\\V6\\MAJ_RF_1.12",
+            self.NAMES, self.SHARES,
+        )
+        self.assertEqual(
+            str(local).replace("/", "\\"),
+            "C:\\VEGACS\\BDD\\Claude DEDGE V5\\vega.dos\\V6\\MAJ_RF_1.12",
+        )
+
+    def test_other_pc_or_unknown_share(self):
+        self.assertIsNone(retailforce.local_share_target("\\\\SERVEUR2\\vegacs\\BDD", self.NAMES, self.SHARES))
+        self.assertIsNone(retailforce.local_share_target("\\\\infomicroc\\autre\\BDD", self.NAMES, self.SHARES))
+        self.assertIsNone(retailforce.local_share_target("C:\\VEGACS\\BDD", self.NAMES, self.SHARES))
+
+    def test_local_folder_left_as_is(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            self.assertEqual(retailforce.resolve_local_folder(tmp), (Path(tmp), True))
+
+
+class ConfigBackupTests(unittest.TestCase):
+    def test_backup_before_uninstall_never_overwrites(self):
+        import datetime
+
+        with tempfile.TemporaryDirectory() as tmp:
+            pf = Path(tmp) / "Program Files" / "RetailForce"
+            config = pf / "Fiscal Webservice" / "Config"
+            config.mkdir(parents=True)
+            (config / "fiscalService.config.json").write_text("{}")
+            base = Path(tmp) / "MAIN"
+            (base / "vega.dos").mkdir(parents=True)
+            now = datetime.datetime(2026, 12, 22, 12, 0, 0)
+            with mock.patch.object(retailforce, "RETAILFORCE_LEFTOVER_PATHS", [pf, Path(tmp) / "absent"]):
+                first = retailforce.backup_config(base, now=now)
+                second = retailforce.backup_config(base, now=now)
+            self.assertEqual(first.name, "RetailForce_Config_20261222_120000")
+            self.assertEqual(second.name, "RetailForce_Config_20261222_120000_2")
+            copies = list(first.rglob("fiscalService.config.json"))
+            self.assertEqual(len(copies), 1)
+            self.assertEqual(copies[0].parent.name, "Config")
+
+    def test_backup_failure_stops(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            pf = Path(tmp) / "RetailForce"
+            (pf / "Fiscal Webservice" / "Config").mkdir(parents=True)
+            with mock.patch.object(retailforce, "RETAILFORCE_LEFTOVER_PATHS", [pf]):
+                with self.assertRaises(retailforce.OperationError):
+                    retailforce.backup_config(Path(tmp) / "MAIN_sans_vega_dos")
+
+    def test_nothing_to_back_up(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            with mock.patch.object(retailforce, "RETAILFORCE_LEFTOVER_PATHS", [Path(tmp) / "absent"]):
+                self.assertIsNone(retailforce.backup_config(tmp))
+
+    def test_uninstall_stops_when_backup_fails(self):
+        manager = retailforce.RetailForceManager(_Logger())
+        with mock.patch.object(retailforce, "is_admin", return_value=True), \
+                mock.patch.object(retailforce, "backup_config", side_effect=retailforce.OperationError("x")), \
+                mock.patch.object(manager, "_msi_uninstall") as msi, \
+                mock.patch.object(retailforce.shutil, "rmtree") as rmtree:
+            with self.assertRaises(retailforce.OperationError):
+                manager.uninstall("C:/base")
+        msi.assert_not_called()
+        rmtree.assert_not_called()
+
+
 class LatestItemsTests(unittest.TestCase):
     def test_latest_v6_and_rf(self):
         manager = downloads.DownloadManager(_Logger())
