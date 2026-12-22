@@ -16,7 +16,7 @@ from unittest import mock
 sys.modules.setdefault("winreg", types.ModuleType("winreg"))
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from vega_backend import audit, downloads, retailforce  # noqa: E402
+from vega_backend import audit, downloads, migration, retailforce  # noqa: E402
 
 
 class _Logger:
@@ -231,6 +231,29 @@ class LatestItemsTests(unittest.TestCase):
             self.assertEqual(package["version"], "1.12")
 
 
+class StartupBaseTests(unittest.TestCase):
+    def _base(self, bdd, name):
+        base = bdd / name
+        (base / "vega.dos").mkdir(parents=True)
+        (base / "vega.exe").write_bytes(b"x")
+        return base
+
+    def test_run_from_bdd_picks_the_base_inside(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            bdd = Path(tmp) / "VEGACS" / "BDD"
+            base = self._base(bdd, "vega")  # pas "MAIN"
+            (bdd / "vega_toolbox_5.0.7.exe").write_bytes(b"x")
+            self.assertEqual(migration.guess_base_from_folder(bdd), str(base))
+            self.assertEqual(migration.guess_base_from_folder(base), str(base))
+
+    def test_several_bases_no_guess(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            bdd = Path(tmp) / "VEGACS" / "BDD"
+            self._base(bdd, "vega")
+            self._base(bdd, "MAIN")
+            self.assertIsNone(migration.guess_base_from_folder(bdd))
+
+
 class AuditDirTests(unittest.TestCase):
     def test_audit_follows_base(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -238,14 +261,21 @@ class AuditDirTests(unittest.TestCase):
             (base / "vega.dos").mkdir(parents=True)
             logger = audit.AuditLogger(_Logger(), tool_version="test")
             logger.set_vega_root(str(base))
-            # vega.dos sans V6 : on ne cree pas V6 (controle Structure), journal a cote de l'exe.
-            self.assertEqual(logger.audit_dir, audit._default_audit_dir())
-            v6 = base / "vega.dos" / "V6"
+            # V6 pas encore extrait : journal en attente dans vega.dos (V6 n'est pas cree).
+            logger.log_action("avant_v6")
+            vega_dos = base / "vega.dos"
+            self.assertTrue((vega_dos / audit.JSON_NAME).is_file())
+            self.assertFalse((vega_dos / "V6").exists())
+            # Le paquet est extrait : l'ecrit suivant fusionne tout dans V6.
+            v6 = vega_dos / "V6"
             v6.mkdir()
-            with mock.patch.object(audit, "_default_audit_dir", side_effect=AssertionError):
-                logger.log_action("unit_test")
+            logger.log_action("apres_v6")
             self.assertTrue((v6 / audit.JSON_NAME).is_file())
             self.assertTrue((v6 / audit.HTML_NAME).is_file())
+            self.assertFalse((vega_dos / audit.JSON_NAME).exists())
+            self.assertFalse((vega_dos / audit.HTML_NAME).exists())
+            actions = [e["action"] for e in logger._load_entries(v6)]
+            self.assertEqual(actions, ["avant_v6", "apres_v6"])
 
     def test_fallback_without_vega_dos(self):
         with tempfile.TemporaryDirectory() as tmp:

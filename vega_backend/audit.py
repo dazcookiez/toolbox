@@ -139,15 +139,22 @@ def _default_audit_dir():
 
 
 def audit_dir_for_root(root):
-    # <base>\vega.dos\V6 s'il existe deja, sinon None. On ne cree pas V6
-    # nous-memes : le controle "Structure vega.dos\V6" de l'accueil se base
-    # sur sa presence pour savoir si le paquet V6 a ete extrait.
+    # Dossier du journal pour une base :
+    #   <base>\vega.dos\V6 s'il existe ;
+    #   sinon <base>\vega.dos (journal "en attente", deplace dans V6 des que
+    #   le paquet V6 est extrait) ;
+    #   None si la base n'a pas de vega.dos (retour au dossier de l'exe).
+    # On ne cree pas V6 nous-memes : le controle "Structure vega.dos\V6" de
+    # l'accueil se base sur sa presence pour savoir si le paquet a ete extrait.
     if not root or not str(root).strip():
         return None
     try:
-        v6 = Path(str(root).strip()).expanduser() / "vega.dos" / "V6"
+        vega_dos = Path(str(root).strip()).expanduser() / "vega.dos"
+        v6 = vega_dos / "V6"
         if v6.is_dir():
             return v6
+        if vega_dos.is_dir():
+            return vega_dos
     except OSError:
         pass
     return None
@@ -187,6 +194,26 @@ class AuditLogger:
         self._audit_dir = audit_dir_for_root(self._vega_root) or self._fallback_dir
         return self._audit_dir
 
+    def _merge_pending(self, root):
+        # Journal ecrit dans <base>\vega.dos avant que V6 n'existe : des que
+        # V6 est la, ses entrees sont fusionnees dans V6 et l'ancien couple
+        # JSON/HTML est supprime. Appele sous _LOCK.
+        root = Path(root)
+        if root.name.lower() != "v6":
+            return
+        pending = root.parent
+        if not self._json_path(pending).exists():
+            return
+        merged = self._load_entries(pending) + self._load_entries(root)
+        merged.sort(key=lambda e: str(e.get("timestamp") or ""))
+        self._save_entries(root, merged)
+        self._render_html(root, merged)
+        for path in (self._json_path(pending), self._html_path(pending)):
+            try:
+                path.unlink()
+            except OSError:
+                pass
+
     @property
     def audit_dir(self):
         return self._audit_dir
@@ -200,6 +227,13 @@ class AuditLogger:
         root = self._current_dir()
         try:
             with _LOCK:
+                try:
+                    self._merge_pending(root)
+                except Exception:
+                    # Pas de log ici : le logger renvoie dans l'audit (verrou
+                    # deja pris). Le journal en attente sera retente au
+                    # prochain ecrit.
+                    pass
                 entries = self._load_entries(root)
                 entry = {
                     "timestamp": datetime.now().isoformat(timespec="seconds"),

@@ -219,17 +219,34 @@ class HomeChecksMixin:
         self.check_retailforce_version()
 
     def run_full_check(self):
-        # Bouton manuel : detection racine + verification de tous les statuts.
-        self.detect_root()
-        self.check_all()
+        # Bouton manuel : detection racine PUIS verification de tous les
+        # statuts. Les controles lies a la base (structure, fichiers ouverts,
+        # JSON...) attendent la fin de la detection : sinon ils tournaient sur
+        # la valeur precedente (ex. le dossier de l'exe, C:\VEGACS\BDD) au lieu
+        # de la base detectee.
+        self.detect_root(then=self.check_all)
 
-    def detect_root(self):
+    def detect_root(self, then=None):
         # Auto-detection des racines Vega : lance la recherche en arriere-plan, applique le resultat.
         self.set_root_status("Détection en cours...", MUTED_TEXT)
+
+        def _done(results):
+            try:
+                self._on_root_detected(results)
+            finally:
+                if then:
+                    then()
+
+        def _failed(exc):
+            self.set_root_status(f"Détection impossible : {exc}", ERROR_COLOR)
+            if then:
+                then()
+
         self.app.run_task(
             "Détection racine Vega",
             self.app.migration.detect_vega_roots,
-            on_success=self._on_root_detected,
+            on_success=_done,
+            on_error=_failed,
             key="home_detect_root",
         )
 

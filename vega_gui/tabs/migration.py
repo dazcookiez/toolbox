@@ -2,6 +2,7 @@ import tkinter as tk
 from pathlib import Path
 from tkinter import filedialog, ttk
 
+from vega_backend.migration import guess_base_from_folder
 from vega_security import load_last_vega_root, save_last_vega_root
 
 from ..theme import APP_TITLE, ERROR_COLOR, OK_COLOR, WARN_COLOR, WINDOW_BG
@@ -12,7 +13,11 @@ class MigrationTab(ttk.Frame):
     def __init__(self, parent, app):
         super().__init__(parent, padding=8)
         self.app = app
-        initial_root = load_last_vega_root() or str(Path.cwd())
+        # Base de depart : derniere base utilisee, sinon la base trouvee depuis
+        # le dossier de lancement (souvent BDD, qui n'est jamais la base).
+        # (Une ancienne valeur memorisee peut aussi etre BDD : meme correction.)
+        start = load_last_vega_root() or str(Path.cwd())
+        initial_root = guess_base_from_folder(start) or start
         self.root_var = tk.StringVar(value=initial_root)
         self.json_var = tk.BooleanVar(value=False)
         self.hfsql_var = tk.BooleanVar(value=False)
