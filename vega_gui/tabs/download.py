@@ -4,7 +4,7 @@ from pathlib import Path
 from tkinter import filedialog, ttk
 
 from vega_backend import default_download_dir
-from vega_backend._common import VEGA6_GROUPS
+from vega_backend._common import V6_EXTRACT_GROUPS
 
 from ..theme import ACCENT_BLUE, ERROR_COLOR, MUTED_TEXT, OK_COLOR, WARN_COLOR, WHITE_BG, WINDOW_BG
 from ..utils import format_bytes, format_eta, format_speed
@@ -46,10 +46,10 @@ class DownloadTab(ttk.Frame):
         if selected:
             self.vega_root_var.set(selected)
 
-    def wants_vega6_extract(self, items):
-        if not self.auto_extract_var.get():
+    def wants_vega6_extract(self, items, force=False):
+        if not (force or self.auto_extract_var.get()):
             return False
-        return any(item.get("group") in VEGA6_GROUPS and item.get("filename", "").lower().endswith(".zip") for item in items)
+        return any(item.get("group") in V6_EXTRACT_GROUPS and item.get("filename", "").lower().endswith(".zip") for item in items)
 
     def build_ui(self):
         self.columnconfigure(0, weight=3)
@@ -124,7 +124,7 @@ class DownloadTab(ttk.Frame):
 
         tool_button(
             action_frame,
-            text="Actualiser VEGA6",
+            text="Actualiser",
             command=self.refresh_catalog,
             image=self.app.icons.get("actualiser"),
             width=24,
@@ -316,7 +316,7 @@ class DownloadTab(ttk.Frame):
         # Les éléments fixes sont locaux, la liste VEGA6 est chargée à la demande.
         def task():
             items = self.app.downloads.list_static_items()
-            items.extend(self.app.downloads.list_vega6_items())
+            items.extend(self.app.downloads.list_remote_items())
             return items
 
         def on_success(items):
@@ -438,9 +438,39 @@ class DownloadTab(ttk.Frame):
         if not items:
             self.app.set_status("Cochez au moins un fichier à télécharger.", ERROR_COLOR)
             return
+        self.download_items(items)
 
+    def download_latest(self, include_v6=True, include_rf=True, on_done=None):
+        # Un clic : relit le serveur, prend le dernier paquet V6 PROD et le
+        # dernier paquet RetailForce, les telecharge et les extrait dans
+        # <base>\vega.dos\V6 (extraction forcee, meme si la case est decochee).
+        # on_done(payload) est appele apres l'extraction (utilise par l'accueil).
+        vega_root = self.vega_root_var.get().strip()
+        if not vega_root or not Path(vega_root).expanduser().exists():
+            self.app.set_status(
+                "Choisissez d'abord la base Vega (Accueil) : les paquets sont extraits dans vega.dos\\V6.",
+                ERROR_COLOR,
+            )
+            return
+
+        def on_success(items):
+            if not items:
+                self.app.set_status("Aucun paquet trouvé sur le serveur.", ERROR_COLOR)
+                return
+            names = ", ".join(item["filename"] for item in items)
+            self.app.logger.info(f"Dernières versions retenues : {names}")
+            self.download_items(items, force_extract=True, on_done=on_done)
+
+        self.app.run_task(
+            "Recherche des dernières versions (V6 + RetailForce)",
+            lambda: self.app.downloads.latest_items(include_v6=include_v6, include_rf=include_rf),
+            on_success=on_success,
+            clear_display=False,
+        )
+
+    def download_items(self, items, force_extract=False, on_done=None):
         target = self.target_var.get().strip() or str(default_download_dir())
-        extract_vega6 = self.wants_vega6_extract(items)
+        extract_vega6 = self.wants_vega6_extract(items, force=force_extract)
         vega_root = self.vega_root_var.get().strip()
 
         if extract_vega6 and not vega_root:
@@ -462,6 +492,8 @@ class DownloadTab(ttk.Frame):
             self.cancel_button.configure(state="normal")
         if self.download_button:
             self.download_button.configure(state="disabled")
+        if getattr(self, "latest_button", None):
+            self.latest_button.configure(state="disabled")
 
         def on_success(payload):
             results = payload["downloads"]
@@ -472,10 +504,10 @@ class DownloadTab(ttk.Frame):
             if extracted:
                 target_v6 = Path(extracted[-1]["target_path"])
                 self.detail_var.set(
-                    f"Terminé : {len(results)} fichier(s). Paquet VEGA6 extrait dans {target_v6}"
+                    f"Terminé : {len(results)} fichier(s). Paquet(s) extrait(s) dans {target_v6}"
                 )
                 self.app.set_status(
-                    f"Téléchargement terminé : {len(results)} fichier(s), extraction VEGA6 effectuée.",
+                    f"Téléchargement terminé : {len(results)} fichier(s), extraction dans vega.dos\\V6 effectuée.",
                     OK_COLOR,
                 )
             else:
@@ -505,6 +537,8 @@ class DownloadTab(ttk.Frame):
                 },
             )
             self._end_download_ui_state()
+            if on_done:
+                on_done(payload)
 
         def on_error(err):
             # Distingue annulation utilisateur (warning) vs erreur reelle (failure)
@@ -556,6 +590,8 @@ class DownloadTab(ttk.Frame):
         # si des items sont coches.
         if hasattr(self, "cancel_button") and self.cancel_button:
             self.cancel_button.configure(state="disabled")
+        if getattr(self, "latest_button", None):
+            self.latest_button.configure(state="normal")
         # update_checked_state re-active/desactive le download selon checked_ids
         try:
             self.update_checked_state()
@@ -614,6 +650,7 @@ class CompactDownloadTab(DownloadTab):
         "VEGA": 3,
         "VEGA6 PROD": 4,
         "VEGA6 BETA": 5,
+        "RetailForce": 6,
     }
 
     def build_ui(self):
@@ -659,7 +696,7 @@ class CompactDownloadTab(DownloadTab):
 
         tk.Checkbutton(
             target_frame,
-            text="Extraire automatiquement les paquets VEGA6 dans vega.dos\\V6",
+            text="Extraire automatiquement les paquets VEGA6 et RetailForce dans vega.dos\\V6",
             variable=self.auto_extract_var,
             bg=WINDOW_BG,
             activebackground=WINDOW_BG,
@@ -667,7 +704,7 @@ class CompactDownloadTab(DownloadTab):
 
         info_panel(
             target_frame,
-            "Si un paquet VEGA6 (PROD ou BETA) est téléchargé, il peut être décompressé automatiquement dans la racine Vega choisie. "
+            "Si un paquet VEGA6 (PROD ou BETA) ou RetailForce est téléchargé, il peut être décompressé automatiquement dans la racine Vega choisie. "
             "Le dossier vega.dos\\V6 est créé si besoin.",
             wraplength=360,
         ).grid(row=1, column=3, columnspan=2, sticky="ew", padx=(16, 0), pady=(8, 0))
@@ -683,7 +720,7 @@ class CompactDownloadTab(DownloadTab):
 
         tool_button(
             header,
-            text="Actualiser VEGA6",
+            text="Actualiser",
             command=self.refresh_catalog,
             image=self.app.icons.get("actualiser"),
         ).grid(row=0, column=0, padx=(0, 8), sticky="w")
@@ -734,6 +771,17 @@ class CompactDownloadTab(DownloadTab):
         action_frame.grid(row=0, column=0, sticky="ew")
         action_frame.columnconfigure(0, weight=1)
 
+        # Raccourci principal : dernier paquet V6 PROD + dernier RetailForce,
+        # telecharges et extraits dans <base>\vega.dos\V6 en un clic.
+        self.latest_button = tool_button(
+            action_frame,
+            text="Télécharger dernier V6 + RF",
+            command=self.download_latest,
+            image=self.app.icons.get("arrow_down"),
+            width=26,
+        )
+        self.latest_button.grid(row=0, column=0, sticky="ew", pady=(0, 8))
+
         self.download_button = tool_button(
             action_frame,
             text="Télécharger les fichiers cochés",
@@ -742,7 +790,7 @@ class CompactDownloadTab(DownloadTab):
             width=26,
             state="disabled",
         )
-        self.download_button.grid(row=0, column=0, sticky="ew", pady=(0, 8))
+        self.download_button.grid(row=1, column=0, sticky="ew", pady=(0, 8))
 
         # Bouton annulation : visible et actif seulement pendant un download.
         # On le cree disabled - l'activation se fait dans download_selected().
@@ -754,7 +802,7 @@ class CompactDownloadTab(DownloadTab):
             width=26,
             state="disabled",
         )
-        self.cancel_button.grid(row=1, column=0, sticky="ew", pady=(0, 8))
+        self.cancel_button.grid(row=2, column=0, sticky="ew", pady=(0, 8))
 
         tool_button(
             action_frame,
@@ -762,7 +810,7 @@ class CompactDownloadTab(DownloadTab):
             command=self.open_target_folder,
             image=self.app.icons.get("parcourir"),
             width=26,
-        ).grid(row=2, column=0, sticky="ew")
+        ).grid(row=3, column=0, sticky="ew")
 
         summary_frame = tk.LabelFrame(right_panel, text="Progression", padx=8, pady=6, bg=WINDOW_BG)
         summary_frame.grid(row=1, column=0, sticky="nsew", pady=(10, 0))

@@ -1,8 +1,8 @@
 """Journal d'audit structure pour Vega Toolbox.
 
-Genere deux fichiers dans le repertoire de l'EXE (la ou le user a lance
-vega_toolbox.exe), pour que le superviseur trouve toujours le journal au
-meme endroit, peu importe la racine Vega selectionnee :
+Genere deux fichiers dans <base Vega choisie>\\vega.dos\\V6 (depuis 5.0.7),
+a cote des paquets V6 et RetailForce. Tant qu'aucune base valide n'est
+choisie, ils sont ecrits dans le repertoire de l'EXE :
   - vega_toolbox_audit.json : source de verite, append-only, liste d'entrees
   - vega_toolbox_audit.html : rendu lisible pour superviseur (table CSS embeded)
 
@@ -138,13 +138,38 @@ def _default_audit_dir():
     return Path.cwd()
 
 
+def audit_dir_for_root(root):
+    # Dossier du journal pour une base :
+    #   <base>\vega.dos\V6 s'il existe ;
+    #   sinon <base>\vega.dos (journal "en attente", deplace dans V6 des que
+    #   le paquet V6 est extrait) ;
+    #   None si la base n'a pas de vega.dos (retour au dossier de l'exe).
+    # On ne cree pas V6 nous-memes : le controle "Structure vega.dos\V6" de
+    # l'accueil se base sur sa presence pour savoir si le paquet a ete extrait.
+    if not root or not str(root).strip():
+        return None
+    try:
+        vega_dos = Path(str(root).strip()).expanduser() / "vega.dos"
+        v6 = vega_dos / "V6"
+        if v6.is_dir():
+            return v6
+        if vega_dos.is_dir():
+            return vega_dos
+    except OSError:
+        pass
+    return None
+
+
 class AuditLogger:
     def __init__(self, logger, tool_version=""):
         self.logger = logger
         self.tool_version = tool_version
-        # Le dossier d'audit est FIGE au lancement de l'app, pas lie a la
-        # racine Vega selectionnee : un superviseur sait toujours ou aller chercher.
-        self._audit_dir = _default_audit_dir()
+        # Depuis 5.0.7 le journal suit la base Vega choisie : il est ecrit dans
+        # <base>\vega.dos\V6 (voir set_vega_root). Tant qu'aucune base valide
+        # n'est connue, il reste a cote de l'exe.
+        self._fallback_dir = _default_audit_dir()
+        self._audit_dir = self._fallback_dir
+        self._vega_root = None
         # Cache des metadonnees user/machine pour eviter de re-resoudre a chaque entry.
         try:
             self._user = getpass.getuser()
@@ -156,9 +181,38 @@ class AuditLogger:
             self._machine = os.environ.get("COMPUTERNAME") or "?"
 
     def set_vega_root(self, root):
-        # No-op pour compatibilite : l'audit n'est plus lie a la racine Vega.
-        # Conserve pour eviter de casser les appels existants depuis app.py.
-        pass
+        # Base Vega choisie (ex. C:\VEGACS\BDD\MAIN) : le journal va dans
+        # <base>\vega.dos\V6. Si ce dossier n'existe pas encore (paquet V6
+        # pas extrait) ou si aucune base n'est choisie, retour au dossier de
+        # l'exe. Le dossier est re-evalue a chaque ecriture.
+        self._vega_root = root
+        self._audit_dir = audit_dir_for_root(root) or self._fallback_dir
+
+    def _current_dir(self):
+        # V6 peut apparaitre en cours de session (paquet extrait apres le
+        # choix de la base) : on reverifie avant chaque ecriture.
+        self._audit_dir = audit_dir_for_root(self._vega_root) or self._fallback_dir
+        return self._audit_dir
+
+    def _merge_pending(self, root):
+        # Journal ecrit dans <base>\vega.dos avant que V6 n'existe : des que
+        # V6 est la, ses entrees sont fusionnees dans V6 et l'ancien couple
+        # JSON/HTML est supprime. Appele sous _LOCK.
+        root = Path(root)
+        if root.name.lower() != "v6":
+            return
+        pending = root.parent
+        if not self._json_path(pending).exists():
+            return
+        merged = self._load_entries(pending) + self._load_entries(root)
+        merged.sort(key=lambda e: str(e.get("timestamp") or ""))
+        self._save_entries(root, merged)
+        self._render_html(root, merged)
+        for path in (self._json_path(pending), self._html_path(pending)):
+            try:
+                path.unlink()
+            except OSError:
+                pass
 
     @property
     def audit_dir(self):
@@ -170,9 +224,16 @@ class AuditLogger:
         # status : success | warning | failure | info.
         # details : dict serialisable (parametres, comptages, paths).
         # error : str ou None.
-        root = self._audit_dir
+        root = self._current_dir()
         try:
             with _LOCK:
+                try:
+                    self._merge_pending(root)
+                except Exception:
+                    # Pas de log ici : le logger renvoie dans l'audit (verrou
+                    # deja pris). Le journal en attente sera retente au
+                    # prochain ecrit.
+                    pass
                 entries = self._load_entries(root)
                 entry = {
                     "timestamp": datetime.now().isoformat(timespec="seconds"),

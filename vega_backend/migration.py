@@ -70,6 +70,26 @@ def install_root_for_base(base):
     return None
 
 
+def guess_base_from_folder(folder):
+    """Base Vega a utiliser au demarrage quand rien n'est memorise.
+
+    La toolbox est souvent lancee depuis BDD (ex. C:\\VEGACS\\BDD\\vega_toolbox.exe) :
+    BDD n'est jamais la base, on prend la base qu'il contient (quel que soit
+    son nom : MAIN, vega...). Retourne le chemin de la base si elle est
+    unique, sinon None (plusieurs bases : « Tout vérifier » fait choisir).
+    """
+    try:
+        info = resolve_vega_folder(folder)
+    except Exception:
+        return None
+    if info.get("kind") == "base":
+        return str(info["base"])
+    bases = info.get("bases") or []
+    if len(bases) == 1:
+        return str(bases[0]["path"])
+    return None
+
+
 def resolve_vega_folder(folder):
     # Interprete un dossier choisi a la main par l'utilisateur :
     #   - dossier VegaCS/VegaHF (contient BDD) -> {"kind": "install", bases: [...]}

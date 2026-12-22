@@ -13,11 +13,14 @@ from ._common import (
     STATIC_DOWNLOAD_ITEMS,
     SmtpTestError,
     ToolLogger,
+    RETAILFORCE_GROUP,
+    RETAILFORCE_INDEX_URL,
     VEGA6_CHANNELS,
-    VEGA6_GROUPS,
+    V6_EXTRACT_GROUPS,
 )
 from . import _download_core
 from ._download_core import DownloadCancelled  # re-export pour compatibilite
+from .retailforce import rf_package_version
 
 
 class DownloadManager:
@@ -60,6 +63,61 @@ class DownloadManager:
         if errors and len(errors) == len(VEGA6_CHANNELS):
             raise errors[0]
         return items
+
+    def list_retailforce_items(self):
+        # Paquets RF (MAJ_RF_<version>.zip) publies sur le serveur, le plus
+        # recent en premier.
+        items = self._list_vega6_channel(RETAILFORCE_GROUP, RETAILFORCE_INDEX_URL)
+        items = [item for item in items if rf_package_version(item["filename"]) is not None]
+        items.sort(key=lambda item: rf_package_version(item["filename"]), reverse=True)
+        return items
+
+    def list_remote_items(self):
+        # VEGA6 (PROD + BETA) + RetailForce. Un serveur indisponible n'empeche
+        # pas d'afficher le reste.
+        items = []
+        try:
+            items.extend(self.list_vega6_items())
+        except Exception as exc:
+            self.logger.warn(f"Listes VEGA6 indisponibles : {exc}")
+            vega6_error = exc
+        else:
+            vega6_error = None
+        try:
+            items.extend(self.list_retailforce_items())
+        except Exception as exc:
+            self.logger.warn(f"Liste {RETAILFORCE_GROUP} indisponible : {exc}")
+            if vega6_error is not None:
+                raise vega6_error
+        return items
+
+    @staticmethod
+    def pick_latest(items):
+        # Choisit le dernier paquet V6 PROD (nom AAAAMMJJ-PkgV6ProdF.zip, le
+        # plus grand nom = le plus recent) et le dernier paquet RF (plus haute
+        # version). Retourne la liste des items retenus (0 a 2).
+        latest = []
+        prod = [
+            item for item in items
+            if item.get("group") == "VEGA6 PROD"
+            and item["filename"].lower().endswith("pkgv6prodf.zip")
+        ]
+        if prod:
+            latest.append(max(prod, key=lambda item: item["filename"].lower()))
+        rf = [item for item in items if item.get("group") == RETAILFORCE_GROUP]
+        rf = [item for item in rf if rf_package_version(item["filename"]) is not None]
+        if rf:
+            latest.append(max(rf, key=lambda item: rf_package_version(item["filename"])))
+        return latest
+
+    def latest_items(self, include_v6=True, include_rf=True):
+        # Relit le serveur et renvoie le dernier paquet V6 PROD et/ou RF.
+        items = []
+        if include_v6:
+            items.extend(self._list_vega6_channel("VEGA6 PROD", VEGA6_CHANNELS[0][1]))
+        if include_rf:
+            items.extend(self.list_retailforce_items())
+        return self.pick_latest(items)
 
     def _list_vega6_channel(self, group, index_url):
         self.logger.info(f"Actualisation de la liste {group}.")
@@ -126,7 +184,7 @@ class DownloadManager:
         return results
 
     def extract_vega6_packages(self, download_results, vega_root):
-        # Décompresse les paquets VEGA6 dans vega.dos\V6 après téléchargement.
+        # Décompresse les paquets VEGA6 et RetailForce dans vega.dos\V6 après téléchargement.
         if not download_results:
             return []
 
@@ -135,7 +193,7 @@ class DownloadManager:
         extracted = []
 
         for result in download_results:
-            if result.get("group") not in VEGA6_GROUPS:
+            if result.get("group") not in V6_EXTRACT_GROUPS:
                 continue
             archive_path = Path(result["target_path"])
             if archive_path.suffix.lower() != ".zip":

@@ -20,7 +20,7 @@ from .fixed_ip import FixedIPManager
 from .downloads import DownloadManager
 from .impressions import ImpressionsManager
 from .notepad import NotepadInstallerManager
-from .retailforce import RETAILFORCE_TARGET_VERSION, RetailForceManager
+from .retailforce import RetailForceManager, find_rf_package
 from .smtp import SmtpTestManager
 from .updater import UpdateChecker, cleanup_previous_update
 from .defender import ensure_exclusions as ensure_defender_exclusions
@@ -40,7 +40,7 @@ __all__ = [
     "DownloadManager",
     "ImpressionsManager",
     "NotepadInstallerManager",
-    "RETAILFORCE_TARGET_VERSION",
+    "find_rf_package",
     "RetailForceManager",
     "SmtpTestManager",
     "UpdateChecker",

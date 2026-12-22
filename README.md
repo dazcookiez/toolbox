@@ -8,7 +8,7 @@
 
 <br>
 
-[![Version](https://img.shields.io/badge/version-5.0.6-0a246a?style=for-the-badge&labelColor=1a1a1a)](#journal-des-versions)
+[![Version](https://img.shields.io/badge/version-5.0.7-0a246a?style=for-the-badge&labelColor=1a1a1a)](#journal-des-versions)
 [![Windows](https://img.shields.io/badge/Windows_7_SP1_→_11-0078d6?style=for-the-badge&logo=windows&logoColor=white&labelColor=1a1a1a)](#les-deux-builds)
 [![Python](https://img.shields.io/badge/Python_3.12_/_3.8-3776ab?style=for-the-badge&logo=python&logoColor=white&labelColor=1a1a1a)](#architecture)
 
@@ -219,7 +219,7 @@ toolbox/
     ├── smtp.py                           Test SMTP + bascule OAuth2 (MSAL)
     ├── downloads.py                      Catalogue + découverte de l'index VEGA6 distant
     ├── notepad.py                        Notepad++ + plugin JsonTools
-    ├── retailforce.py                    Désinstall + install + mise à jour RetailForce
+    ├── retailforce.py                    RetailForce : lance l'installeur / la MAJ du paquet téléchargé
     ├── pc_info.py                        Collecte matérielle / logicielle
     ├── compatibility.py                  Prérequis matériels Vega (dont détection SSD)
     ├── hfsql_installer.py                Moteur HFSQL PCSoft : install / MAJ / désinstall
@@ -242,7 +242,7 @@ toolbox/
 | **Racine Vega** | Auto-détection de la base, partagée entre tous les modules. **Choisir...** permet d'indiquer à la main le dossier VegaCS (ou VegaHF) ou directement le dossier de la base (ex. `BDD\MAIN`) : utile pour un hôtel multi-bases ou un Vega installé ailleurs que sur `C:`. Le choix est **mémorisé** entre deux lancements et prime sur la détection ; **Bases ▾ → Revenir à la détection automatique** l'annule |
 | **État du poste** | Synthèse des 6 contrôles critiques — admin, pare-feu, partage, structure, HFSQL, JSON RetailForce. Le bouton **Bases ▾** liste les bases trouvées par « Tout vérifier » et cible une base pour tout l'outil |
 | **Démarrage rapide** | Quatre raccourcis directs : Migration · Téléchargement · Nettoyage · IP fixe |
-| **Outils complémentaires** | Installer Notepad++ + JsonTools · Installer RetailForce · Mettre à jour RetailForce |
+| **Outils complémentaires** | Installer Notepad++ + JsonTools · Installer RetailForce · Mettre à jour RetailForce (paquet RF téléchargé dans `vega.dos\V6`) · Désinstaller RetailForce · version RetailForce installée, affichée par « Tout vérifier » |
 
 ### Modules métier
 
@@ -545,7 +545,7 @@ self.logger.error("Échec de l'opération")
 | Chemin | Contenu |
 |:--|:--|
 | `%APPDATA%\VegaToolbox\vega_tool_config.json` | Préférences : dernière racine Vega, géométrie de fenêtre, mode d'écran, `skip_login_once` |
-| `<racine Vega>\vega_toolbox_audit.{json,html}` | Journal d'audit des actions |
+| `<base Vega>\vega.dos\V6\vega_toolbox_audit.{json,html}` | Journal d'audit des actions (dans `vega.dos` tant que V6 n'est pas extrait, puis fusionné dans V6 ; à côté de l'exe si aucune base n'est trouvée) |
 | `<dossier de l'exe>\vega_toolbox_crash.log` *(sinon `%TEMP%`)* | Traces des exceptions non rattrapées |
 
 > [!IMPORTANT]
@@ -572,8 +572,8 @@ self.logger.error("Échec de l'opération")
 | Description du fichier | `vega toolbox` |
 | Société | `Zucchetti` |
 | Nom du produit | `Vega Toolbox` |
-| Version du fichier | `5.0.6.0` |
-| Version du produit | `5.0.6` |
+| Version du fichier | `5.0.7.0` |
+| Version du produit | `5.0.7` |
 | Copyright | `© Zucchetti` |
 | Langue | `Français (France)` |
 | Nom de fichier original | `vega_toolbox.exe` |
@@ -586,6 +586,7 @@ self.logger.error("Échec de l'opération")
 
 | Version | Faits marquants |
 |:-:|:--|
+| **5.0.7** | **RetailForce depuis le serveur de téléchargement** : la toolbox n'embarque plus de version RF et ne passe plus par `retailforce.cloud`. **Téléchargement** (désormais juste sous Migration) liste `VEGA6/RF/` et propose **« Télécharger dernier V6 + RF »** : dernier paquet V6 PROD + dernier `MAJ_RF_*.zip`, extraits dans `<base>\vega.dos\V6`. Sur l'Accueil, **Installer RetailForce** lance le `.msi` de ce paquet et **Mettre à jour RetailForce** lance son `UpdateAuto-RetailForceClient.exe` en administrateur, depuis le dossier local du paquet, même si la base a été ouverte par le partage réseau du serveur (téléchargement proposé si le paquet manque). **Désinstaller RetailForce** copie d'abord le dossier `Config` dans `<base>\vega.dos\RetailForce_Config_<date>`, désinstalle puis supprime `Program Files\RetailForce` et `ProgramData\RetailForce`. « Tout vérifier » affiche la **version RetailForce installée** à droite des boutons (lue sur `localhost:7678/swagger`, sinon dans le registre). **Journal d'audit** écrit dans `<base>\vega.dos\V6`. **Base de départ** : lancée depuis `BDD`, la toolbox prend la base qu'il contient (quel que soit son nom) et « Tout vérifier » attend la détection de la base avant les contrôles |
 | **5.0.6** | **Fichiers ouverts** : la détection des fichiers de la base ouverts par les postes (partage réseau) ou un `vega.exe` local est désormais intégrée au **« Tout vérifier »** de l'Accueil (ligne *Fichiers ouverts base*), et apparaît dans **Migration** comme la case **« Aucun fichier ouvert dans la base »** qui se coche automatiquement et devient un prérequis au lancement. Nouvel onglet **MDP Maintenance** : génération d'un mot de passe d'Identification Maintenance Vega (accès hotline) — identifiant + durée → **Générer** / **Copier** |
 | **5.0.5** | **Mise à jour automatique** : plus de batch externe ni de fenêtres `ping` en boucle. L'exe courant est renommé en `.old`, le nouveau est posé à sa place et relancé ; le `.old` est supprimé au démarrage suivant, et l'ancien exe est remis en place si le remplacement échoue |
 | **5.0.4** | **RetailForce** 1.11.21.7255 → 1.11.23.8686 (x64 + x86), toujours téléchargé depuis `retailforce.cloud` |
