@@ -14,6 +14,7 @@ from ..theme import (
     MUTED_TEXT,
     OK_COLOR,
     PANEL_BG,
+    WHITE_BG,
     WINDOW_BG,
 )
 from ..widgets import tool_button
@@ -433,6 +434,10 @@ class HomeView(HomeChecksMixin, tk.Frame):
             f"Lancer l'installation de RetailForce {package['version']} ?\n\n{name}",
         ):
             return
+        # 2e securite : code de 4 fleches aleatoires (evite un clic accidentel).
+        if not self._arrow_combo_challenge():
+            self._set_retailforce_status("Installation annulée.", MUTED_TEXT)
+            return
         try:
             self.app.retailforce.launch_installer(self._rf_base())
         except OperationError as exc:
@@ -502,6 +507,10 @@ class HomeView(HomeChecksMixin, tk.Frame):
             f"3) Les dossiers suivants sont supprimés :\n{folders}\n\n"
             "Si la copie de Config échoue, rien n'est désinstallé.\n\nContinuer ?",
         ):
+            return
+        # Meme 2e securite que l'installation : code de 4 fleches aleatoires.
+        if not self._arrow_combo_challenge():
+            self._set_retailforce_status("Désinstallation annulée.", MUTED_TEXT)
             return
         if self.retailforce_uninstall_button:
             self.retailforce_uninstall_button.configure(state="disabled")
@@ -690,6 +699,133 @@ class HomeView(HomeChecksMixin, tk.Frame):
             except Exception:
                 pass
 
+    def _arrow_combo_challenge(self):
+        # 2e confirmation : l'utilisateur doit reproduire au clavier une
+        # combinaison aleatoire de 4 fleches. Empeche les clics accidentels
+        # sur des operations destructives (reinstall RetailForce). Retourne
+        # True si la combinaison est saisie correctement, False sinon.
+        import random
+        directions = [
+            ("Up", "↑"),
+            ("Down", "↓"),
+            ("Left", "←"),
+            ("Right", "→"),
+        ]
+        target = [random.choice(directions) for _ in range(4)]
+        target_keys = [d[0] for d in target]
+        target_symbols = [d[1] for d in target]
+
+        result = {"value": False}
+        progress = {"index": 0}
+
+        dialog = tk.Toplevel(self)
+        try:
+            from ..resources import set_window_icon
+            set_window_icon(dialog)
+        except Exception:
+            pass
+        dialog.title("Confirmation finale")
+        dialog.resizable(False, False)
+        dialog.configure(bg=WINDOW_BG)
+        dialog.transient(self.winfo_toplevel())
+
+        host = tk.Frame(dialog, bg=WINDOW_BG, padx=20, pady=16)
+        host.pack(fill="both", expand=True)
+
+        tk.Label(
+            host,
+            text="Reproduisez la combinaison ci-dessous au clavier",
+            bg=WINDOW_BG,
+            font=("Tahoma", 10, "bold"),
+            fg=ACCENT_BLUE,
+        ).pack(anchor="w")
+        tk.Label(
+            host,
+            text="(touches flèches du clavier — Échap pour annuler)",
+            bg=WINDOW_BG,
+            font=("Tahoma", 8),
+            fg=MUTED_TEXT,
+        ).pack(anchor="w", pady=(0, 12))
+
+        # Affichage des 4 fleches cibles + indicateur de progression.
+        arrows_frame = tk.Frame(host, bg=WINDOW_BG)
+        arrows_frame.pack(pady=8)
+        arrow_labels = []
+        for symbol in target_symbols:
+            lbl = tk.Label(
+                arrows_frame,
+                text=symbol,
+                bg=WHITE_BG,
+                fg="#000000",
+                font=("Segoe UI Symbol", 28, "bold"),
+                width=2,
+                relief="ridge",
+                bd=2,
+                padx=8,
+                pady=4,
+            )
+            lbl.pack(side="left", padx=4)
+            arrow_labels.append(lbl)
+
+        status_var = tk.StringVar(value="En attente...")
+        status_label = tk.Label(
+            host,
+            textvariable=status_var,
+            bg=WINDOW_BG,
+            font=("Tahoma", 9),
+            fg=MUTED_TEXT,
+        )
+        status_label.pack(pady=(14, 0))
+
+        def reset_combo():
+            progress["index"] = 0
+            for lbl in arrow_labels:
+                lbl.configure(bg=WHITE_BG, fg="#000000")
+            status_var.set("Erreur. Recommencez.")
+            status_label.configure(fg=ERROR_COLOR)
+
+        def on_arrow(direction_name):
+            if progress["index"] >= len(target_keys):
+                return
+            expected = target_keys[progress["index"]]
+            if direction_name == expected:
+                # Bonne touche : verdir et avancer.
+                arrow_labels[progress["index"]].configure(bg=OK_COLOR, fg="white")
+                progress["index"] += 1
+                if progress["index"] == len(target_keys):
+                    status_var.set("Combinaison validée.")
+                    status_label.configure(fg=OK_COLOR)
+                    result["value"] = True
+                    dialog.after(500, dialog.destroy)
+                else:
+                    status_var.set(f"Bonne touche ({progress['index']}/{len(target_keys)})")
+                    status_label.configure(fg=OK_COLOR)
+            else:
+                reset_combo()
+
+        for direction_name, _symbol in directions:
+            dialog.bind(f"<KeyPress-{direction_name}>",
+                       lambda _e, d=direction_name: on_arrow(d))
+
+        def cancel(_event=None):
+            result["value"] = False
+            dialog.destroy()
+
+        dialog.protocol("WM_DELETE_WINDOW", cancel)
+        dialog.bind("<Escape>", cancel)
+
+        # Centre la fenetre sur l'app principale.
+        dialog.update_idletasks()
+        parent = self.winfo_toplevel()
+        px, py = parent.winfo_rootx(), parent.winfo_rooty()
+        pw, ph = parent.winfo_width(), parent.winfo_height()
+        dw, dh = dialog.winfo_width(), dialog.winfo_height()
+        dialog.geometry(f"+{px + max((pw - dw) // 2, 0)}+{py + max((ph - dh) // 2, 0)}")
+
+        dialog.grab_set()
+        dialog.focus_force()
+        self.wait_window(dialog)
+        return result["value"]
     def _status_row(self, parent, row, label, value, color):
         tk.Label(parent, text=label, bg=WINDOW_BG, font=("Tahoma", 9)).grid(
             row=row, column=0, sticky="w", pady=2
