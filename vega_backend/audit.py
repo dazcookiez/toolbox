@@ -1,8 +1,8 @@
 """Journal d'audit structure pour Vega Toolbox.
 
-Genere deux fichiers dans le repertoire de l'EXE (la ou le user a lance
-vega_toolbox.exe), pour que le superviseur trouve toujours le journal au
-meme endroit, peu importe la racine Vega selectionnee :
+Genere deux fichiers dans <base Vega choisie>\\vega.dos\\V6 (depuis 5.0.7),
+a cote des paquets V6 et RetailForce. Tant qu'aucune base valide n'est
+choisie, ils sont ecrits dans le repertoire de l'EXE :
   - vega_toolbox_audit.json : source de verite, append-only, liste d'entrees
   - vega_toolbox_audit.html : rendu lisible pour superviseur (table CSS embeded)
 
@@ -138,13 +138,31 @@ def _default_audit_dir():
     return Path.cwd()
 
 
+def audit_dir_for_root(root):
+    # <base>\vega.dos\V6 s'il existe deja, sinon None. On ne cree pas V6
+    # nous-memes : le controle "Structure vega.dos\V6" de l'accueil se base
+    # sur sa presence pour savoir si le paquet V6 a ete extrait.
+    if not root or not str(root).strip():
+        return None
+    try:
+        v6 = Path(str(root).strip()).expanduser() / "vega.dos" / "V6"
+        if v6.is_dir():
+            return v6
+    except OSError:
+        pass
+    return None
+
+
 class AuditLogger:
     def __init__(self, logger, tool_version=""):
         self.logger = logger
         self.tool_version = tool_version
-        # Le dossier d'audit est FIGE au lancement de l'app, pas lie a la
-        # racine Vega selectionnee : un superviseur sait toujours ou aller chercher.
-        self._audit_dir = _default_audit_dir()
+        # Depuis 5.0.7 le journal suit la base Vega choisie : il est ecrit dans
+        # <base>\vega.dos\V6 (voir set_vega_root). Tant qu'aucune base valide
+        # n'est connue, il reste a cote de l'exe.
+        self._fallback_dir = _default_audit_dir()
+        self._audit_dir = self._fallback_dir
+        self._vega_root = None
         # Cache des metadonnees user/machine pour eviter de re-resoudre a chaque entry.
         try:
             self._user = getpass.getuser()
@@ -156,9 +174,18 @@ class AuditLogger:
             self._machine = os.environ.get("COMPUTERNAME") or "?"
 
     def set_vega_root(self, root):
-        # No-op pour compatibilite : l'audit n'est plus lie a la racine Vega.
-        # Conserve pour eviter de casser les appels existants depuis app.py.
-        pass
+        # Base Vega choisie (ex. C:\VEGACS\BDD\MAIN) : le journal va dans
+        # <base>\vega.dos\V6. Si ce dossier n'existe pas encore (paquet V6
+        # pas extrait) ou si aucune base n'est choisie, retour au dossier de
+        # l'exe. Le dossier est re-evalue a chaque ecriture.
+        self._vega_root = root
+        self._audit_dir = audit_dir_for_root(root) or self._fallback_dir
+
+    def _current_dir(self):
+        # V6 peut apparaitre en cours de session (paquet extrait apres le
+        # choix de la base) : on reverifie avant chaque ecriture.
+        self._audit_dir = audit_dir_for_root(self._vega_root) or self._fallback_dir
+        return self._audit_dir
 
     @property
     def audit_dir(self):
@@ -170,7 +197,7 @@ class AuditLogger:
         # status : success | warning | failure | info.
         # details : dict serialisable (parametres, comptages, paths).
         # error : str ou None.
-        root = self._audit_dir
+        root = self._current_dir()
         try:
             with _LOCK:
                 entries = self._load_entries(root)

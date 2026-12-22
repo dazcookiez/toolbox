@@ -193,6 +193,22 @@ class HomeChecksMixin:
         # ouvert" et memorise le dernier etat pour la fermeture forcee.
         self._propagate("migration", "apply_open_files_status", data)
 
+    def check_retailforce_version(self):
+        # Simple affichage de la version RetailForce installee (registre), sans
+        # comparaison ni couleur : "Non installé" si absent.
+        self.set_retailforce_version("Vérification...")
+
+        def _on_done(version):
+            self.set_retailforce_version(version or "Non installé")
+
+        self.app.run_task(
+            "Version RetailForce (accueil)",
+            self.app.retailforce.installed_version,
+            on_success=_on_done,
+            on_error=lambda _exc: self.set_retailforce_version("Inconnue"),
+            key="home_retailforce_version",
+        )
+
     def check_all(self):
         self.check_firewall()
         self.check_impressions()
@@ -200,6 +216,7 @@ class HomeChecksMixin:
         self.check_hfsql()
         self.check_json()
         self.check_openfiles()
+        self.check_retailforce_version()
 
     def run_full_check(self):
         # Bouton manuel : detection racine + verification de tous les statuts.

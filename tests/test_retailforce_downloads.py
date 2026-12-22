@@ -1,0 +1,149 @@
+"""Tests 5.0.7 : paquets RetailForce telecharges, choix des dernieres versions,
+journal d'audit dans vega.dos\\V6.
+
+Portables : un faux module winreg est injecte pour importer vega_backend hors
+Windows. Lance : python -m pytest tests/test_retailforce_downloads.py
+ou python tests/test_retailforce_downloads.py
+"""
+import io
+import sys
+import tempfile
+import types
+import unittest
+from pathlib import Path
+from unittest import mock
+
+sys.modules.setdefault("winreg", types.ModuleType("winreg"))
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from vega_backend import audit, downloads, retailforce  # noqa: E402
+
+
+class _Logger:
+    def info(self, *_a):
+        pass
+
+    warn = error = info
+
+
+# Index Apache tel que servi par telechargement.quatuhore.fr (22/12/2026).
+RF_INDEX = b"""<html><body><pre>
+<a href="?C=N;O=D">Name</a> <a href="/VEGA6/">Parent Directory</a>
+<a href="MAJ_RF_1.12.zip">MAJ_RF_1.12.zip</a> 2026-12-22 10:22 83M
+<a href="OLD/">OLD/</a> 2026-12-22 10:22 -
+</pre></body></html>"""
+
+PROD_INDEX = b"""<html><body><pre>
+<a href="/VEGA6/">Parent Directory</a>
+<a href="20261105-PkgV6ProdF.zip">20261105-PkgV6ProdF.zip</a>
+<a href="20261218-PkgV6ProdF.zip">20261218-PkgV6ProdF.zip</a>
+<a href="20261126-PkgV6ProdF.zip">20261126-PkgV6ProdF.zip</a>
+<a href="BETA/">BETA/</a> <a href="OLD/">OLD/</a>
+</pre></body></html>"""
+
+
+def _fake_urlopen(request, timeout=None):
+    url = request.full_url
+    if url.endswith("/RF/"):
+        return io.BytesIO(RF_INDEX)
+    if url.endswith("/PROD/"):
+        return io.BytesIO(PROD_INDEX)
+    raise OSError(f"unexpected url {url}")
+
+
+class RfVersionTests(unittest.TestCase):
+    def test_versions(self):
+        self.assertEqual(retailforce.rf_package_version("MAJ_RF_1.12.zip"), (1, 12))
+        self.assertEqual(retailforce.rf_package_version("MAJ_RF_1.11.23"), (1, 11, 23))
+        self.assertIsNone(retailforce.rf_package_version("OLD"))
+        self.assertIsNone(retailforce.rf_package_version("SetupFiscalWebservice.x64.msi"))
+        # 1.12 doit passer devant 1.11.23 (un tri texte se tromperait sur 1.9 / 1.12).
+        self.assertGreater((1, 12), (1, 11, 23))
+
+
+class FindPackageTests(unittest.TestCase):
+    def test_none_when_missing(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            self.assertIsNone(retailforce.find_rf_package(tmp))
+            self.assertIsNone(retailforce.find_rf_package(""))
+
+    def test_picks_newest_folder_and_files(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            v6 = Path(tmp) / "vega.dos" / "V6"
+            old = v6 / "MAJ_RF_1.11.23"
+            new = v6 / "MAJ_RF_1.12"
+            for folder in (old, new, v6 / "V6_Exe"):
+                folder.mkdir(parents=True)
+            (old / "SetupFiscalWebservice.x64.1.11.23.8686.msi").write_bytes(b"x")
+            (new / "SetupFiscalWebservice.x64.1.12.0.8696.msi").write_bytes(b"x")
+            (new / "UpdateAuto-RetailForceClient.exe").write_bytes(b"x")
+            package = retailforce.find_rf_package(tmp)
+            self.assertEqual(package["version"], "1.12")
+            self.assertEqual(package["folder"], new)
+            self.assertEqual(package["msi"].name, "SetupFiscalWebservice.x64.1.12.0.8696.msi")
+            self.assertEqual(package["updater"].name, "UpdateAuto-RetailForceClient.exe")
+
+    def test_launch_without_package_explains(self):
+        manager = retailforce.RetailForceManager(_Logger())
+        with tempfile.TemporaryDirectory() as tmp:
+            with self.assertRaises(retailforce.OperationError) as ctx:
+                manager.launch_installer(tmp)
+            self.assertIn("Téléchargement", str(ctx.exception))
+
+
+class LatestItemsTests(unittest.TestCase):
+    def test_latest_v6_and_rf(self):
+        manager = downloads.DownloadManager(_Logger())
+        with mock.patch.object(downloads, "urlopen", _fake_urlopen):
+            latest = manager.latest_items()
+            rf_only = manager.latest_items(include_v6=False)
+        self.assertEqual([i["filename"] for i in latest], ["20261218-PkgV6ProdF.zip", "MAJ_RF_1.12.zip"])
+        self.assertEqual(latest[1]["group"], "RetailForce")
+        self.assertEqual(latest[1]["url"], "https://telechargement.quatuhore.fr/VEGA6/RF/MAJ_RF_1.12.zip")
+        self.assertEqual([i["filename"] for i in rf_only], ["MAJ_RF_1.12.zip"])
+
+    def test_rf_zip_is_extracted_into_v6(self):
+        import zipfile
+
+        manager = downloads.DownloadManager(_Logger())
+        with tempfile.TemporaryDirectory() as tmp:
+            archive = Path(tmp) / "MAJ_RF_1.12.zip"
+            with zipfile.ZipFile(archive, "w") as zf:
+                zf.writestr("MAJ_RF_1.12/SetupFiscalWebservice.x64.1.12.0.8696.msi", b"m")
+                zf.writestr("MAJ_RF_1.12/UpdateAuto-RetailForceClient.exe", b"e")
+            base = Path(tmp) / "MAIN"
+            base.mkdir()
+            result = [{"group": "RetailForce", "target_path": str(archive)}]
+            manager.extract_vega6_packages(result, base)
+            package = retailforce.find_rf_package(base)
+            self.assertIsNotNone(package)
+            self.assertEqual(package["version"], "1.12")
+
+
+class AuditDirTests(unittest.TestCase):
+    def test_audit_follows_base(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp) / "MAIN"
+            (base / "vega.dos").mkdir(parents=True)
+            logger = audit.AuditLogger(_Logger(), tool_version="test")
+            logger.set_vega_root(str(base))
+            # vega.dos sans V6 : on ne cree pas V6 (controle Structure), journal a cote de l'exe.
+            self.assertEqual(logger.audit_dir, audit._default_audit_dir())
+            v6 = base / "vega.dos" / "V6"
+            v6.mkdir()
+            with mock.patch.object(audit, "_default_audit_dir", side_effect=AssertionError):
+                logger.log_action("unit_test")
+            self.assertTrue((v6 / audit.JSON_NAME).is_file())
+            self.assertTrue((v6 / audit.HTML_NAME).is_file())
+
+    def test_fallback_without_vega_dos(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            self.assertIsNone(audit.audit_dir_for_root(tmp))
+            self.assertIsNone(audit.audit_dir_for_root(""))
+            logger = audit.AuditLogger(_Logger())
+            logger.set_vega_root(tmp)
+            self.assertEqual(logger.audit_dir, audit._default_audit_dir())
+
+
+if __name__ == "__main__":
+    unittest.main()

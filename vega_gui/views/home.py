@@ -2,10 +2,9 @@ import tkinter as tk
 from pathlib import Path
 from tkinter import filedialog
 
-from vega_backend import RETAILFORCE_TARGET_VERSION, OperationError, is_admin
+from vega_backend import OperationError, is_admin
 from vega_backend.migration import resolve_vega_folder
 from vega_security import load_pinned_vega_root, save_pinned_vega_root
-from vega_backend._compat import os_architecture
 
 from ..theme import (
     ACCENT_BLUE,
@@ -15,8 +14,6 @@ from ..theme import (
     MUTED_TEXT,
     OK_COLOR,
     PANEL_BG,
-    WARN_COLOR,
-    WHITE_BG,
     WINDOW_BG,
 )
 from ..widgets import tool_button
@@ -67,6 +64,8 @@ class HomeView(HomeChecksMixin, tk.Frame):
         self.retailforce_status_label = None
         self.retailforce_button = None
         self.retailforce_update_button = None
+        self.retailforce_version_var = tk.StringVar(value=STATUS_UNKNOWN)
+        self.retailforce_version_label = None
 
         self.columnconfigure(0, weight=1)
         self.build_banner()
@@ -253,22 +252,23 @@ class HomeView(HomeChecksMixin, tk.Frame):
         )
         self.notepad_status_label.grid(row=1, column=0, sticky="ew", padx=(0, 4), pady=(2, 0))
 
+        # RetailForce : les boutons travaillent sur le paquet RF telecharge
+        # (onglet Telechargement) et extrait dans <base>\vega.dos\V6. La
+        # version installee s'affiche a droite apres "Tout verifier".
         rf_cell = tk.Frame(panel, bg=WINDOW_BG)
         rf_cell.grid(row=0, column=1, sticky="ew", padx=(4, 0))
+        rf_cell.columnconfigure(0, weight=1)
         self.retailforce_button = tool_button(
             rf_cell,
-            text=f"Installer RetailForce {RETAILFORCE_TARGET_VERSION}",
+            text="Installer RetailForce",
             command=self.install_retailforce,
             image=self.app.icons.get("money_euro"),
             anchor="w",
             padx=10,
             pady=6,
         )
-        self.retailforce_button.pack(fill="x", expand=True)
+        self.retailforce_button.grid(row=0, column=0, sticky="ew")
 
-        # Bouton dedie a la mise a jour RetailForce (distinct de la reinstall).
-        # Placeholder : le script de MAJ n'est pas encore fourni, on affiche
-        # juste une confirmation puis un message "a venir".
         self.retailforce_update_button = tool_button(
             rf_cell,
             text="Mettre à jour RetailForce",
@@ -278,7 +278,26 @@ class HomeView(HomeChecksMixin, tk.Frame):
             padx=10,
             pady=6,
         )
-        self.retailforce_update_button.pack(fill="x", expand=True, pady=(4, 0))
+        self.retailforce_update_button.grid(row=1, column=0, sticky="ew", pady=(4, 0))
+
+        # Version installee : texte neutre, pas de couleur ni de comparaison.
+        version_box = tk.Frame(rf_cell, bg=WINDOW_BG)
+        version_box.grid(row=0, column=1, rowspan=2, sticky="ns", padx=(8, 0))
+        tk.Label(
+            version_box,
+            text="Version installée",
+            bg=WINDOW_BG,
+            fg=MUTED_TEXT,
+            font=("Tahoma", 8),
+        ).pack(anchor="w", expand=True, side="top")
+        self.retailforce_version_label = tk.Label(
+            version_box,
+            textvariable=self.retailforce_version_var,
+            bg=WINDOW_BG,
+            font=("Tahoma", 9, "bold"),
+            anchor="w",
+        )
+        self.retailforce_version_label.pack(anchor="w", expand=True, side="top")
 
         self.retailforce_status_label = tk.Label(
             panel,
@@ -355,95 +374,90 @@ class HomeView(HomeChecksMixin, tk.Frame):
         if self.notepad_status_label:
             self.notepad_status_label.configure(fg=color)
 
+    # ---------- RetailForce (paquet telecharge dans vega.dos\V6) ----------
+
+    def _rf_base(self):
+        return self.vega_root_var.get().strip()
+
+    def _rf_package_or_offer_download(self, then):
+        # Retourne le paquet RF extrait dans la base, ou None. S'il manque,
+        # propose de telecharger le dernier RF maintenant puis rappelle then().
+        base = self._rf_base()
+        if not base or not Path(base).is_dir():
+            self._set_retailforce_status(
+                "Choisissez d'abord la base Vega (Racine Vega ci-dessus).", ERROR_COLOR,
+            )
+            return None
+        package = self.app.retailforce.find_package(base)
+        if package:
+            return package
+        if self.app.confirm_action(
+            APP_TITLE,
+            "Aucun paquet RetailForce n'a encore été téléchargé dans cette base "
+            f"({Path(base) / 'vega.dos' / 'V6'}).\n\n"
+            "Télécharger la dernière version RetailForce maintenant ?",
+        ):
+            download_tab = self.app.modules.get("download")
+            if download_tab is None:
+                return None
+            download_tab.set_vega_root(base)
+            self._set_retailforce_status("Téléchargement du dernier RetailForce...", ACCENT_BLUE)
+            # On affiche l'onglet Telechargement pour suivre la progression.
+            self.app.show_download_tab()
+            download_tab.download_latest(
+                include_v6=False, include_rf=True, on_done=lambda _payload: then(),
+            )
+        return None
+
     def install_retailforce(self):
-        # 1) Detection synchrone (registry read, ~10ms) pour informer le user dans la popup.
-        # 2) Confirmation utilisateur avec version actuelle vs cible.
-        # 3) Pipeline complet en arriere-plan : uninstall + cleanup folders + download MSI + install.
+        # Lance simplement le MSI du paquet RF le plus recent.
+        package = self._rf_package_or_offer_download(self.install_retailforce)
+        if not package:
+            return
+        msi = package.get("msi")
+        name = msi.name if msi else "(aucun .msi)"
+        if not self.app.confirm_action(
+            APP_TITLE,
+            f"Lancer l'installation de RetailForce {package['version']} ?\n\n{name}",
+        ):
+            return
         try:
-            current = self.app.retailforce.detect_installed()
-        except Exception as exc:
-            self._set_retailforce_status(f"Erreur détection : {exc}", ERROR_COLOR)
+            self.app.retailforce.launch_installer(self._rf_base())
+        except OperationError as exc:
+            self._set_retailforce_status(f"Échec : {exc}", ERROR_COLOR)
+            self.app.audit.log_action("retailforce_install", status="failure", error=str(exc))
             return
+        self._set_retailforce_status(
+            f"Installeur lancé : {name}. Relancez « Tout vérifier » une fois terminé.", MUTED_TEXT,
+        )
+        self.app.set_status(f"Installeur RetailForce {package['version']} lancé.", OK_COLOR)
+        self.app.audit.log_action(
+            "retailforce_install",
+            status="success",
+            details={"package": str(package["folder"]), "msi": name},
+        )
 
-        # Architecture choisie automatiquement d'apres celle du SYSTEME (et non
-        # du processus : le build legacy est 32 bits mais tourne aussi sur des
-        # Windows 64 bits). Aucune question posee au technicien.
-        arch = os_architecture()
-        arch_label = "64 bits" if arch == "x64" else "32 bits"
-
-        if current:
-            message = (
-                f"RetailForce {current['version']} est actuellement installé "
-                f"({current['display_name']}).\n\n"
-                f"Il sera désinstallé en silencieux puis remplacé par la version "
-                f"{RETAILFORCE_TARGET_VERSION} en {arch_label}.\n\n"
-                f"Les dossiers suivants seront également supprimés :\n"
-                f"  • C:\\Program Files\\RetailForce\n"
-                f"  • C:\\ProgramData\\RetailForce\n\n"
-                f"Continuer ?"
-            )
-        else:
-            message = (
-                f"RetailForce n'est pas détecté sur ce poste.\n\n"
-                f"La version {RETAILFORCE_TARGET_VERSION} ({arch_label}) va être "
-                f"installée en silencieux.\n\n"
-                f"Continuer ?"
-            )
-
-        if not self.app.confirm_action(APP_TITLE, message):
+    def update_retailforce(self):
+        # Lance l'exe de mise a jour du paquet RF, en administrateur.
+        package = self._rf_package_or_offer_download(self.update_retailforce)
+        if not package:
             return
-
-        # 2e warning : challenge de combinaison de 4 fleches aleatoires.
-        # Une reinstallation RetailForce est une operation lourde (desinstall +
-        # cleanup + install) ; on veut etre certain que l'utilisateur le fait
-        # exprès et pas par clic accidentel.
-        if not self._arrow_combo_challenge():
-            self._set_retailforce_status("Réinstallation annulée.", MUTED_TEXT)
+        updater = package.get("updater")
+        name = updater.name if updater else "(aucun .exe)"
+        try:
+            self.app.retailforce.launch_updater(self._rf_base())
+        except OperationError as exc:
+            self._set_retailforce_status(f"Échec : {exc}", ERROR_COLOR)
+            self.app.audit.log_action("retailforce_update", status="failure", error=str(exc))
             return
-
-        if self.retailforce_button:
-            self.retailforce_button.configure(state="disabled")
-        self._set_retailforce_status("Préparation...", ACCENT_BLUE)
-
-        def on_progress(_step, message):
-            self.after(0, lambda m=message: self._set_retailforce_status(m, ACCENT_BLUE))
-
-        def on_success(result):
-            if self.retailforce_button:
-                self.retailforce_button.configure(state="normal")
-            previous = result.get("previous_version") or "—"
-            new_version = result.get("new_version", RETAILFORCE_TARGET_VERSION)
-            text = f"✓ RetailForce {new_version} installé (précédent : {previous})"
-            self._set_retailforce_status(text, OK_COLOR)
-            self.app.set_status(f"RetailForce {new_version} installé.", OK_COLOR)
-            self.app.audit.log_action(
-                "retailforce_install",
-                status="success",
-                details={
-                    "previous_version": result.get("previous_version"),
-                    "new_version": new_version,
-                    "architecture": arch,
-                },
-            )
-
-        def on_error(error):
-            if self.retailforce_button:
-                self.retailforce_button.configure(state="normal")
-            self._set_retailforce_status(f"Échec : {error}", ERROR_COLOR)
-            self.app.audit.log_action(
-                "retailforce_install",
-                status="failure",
-                error=error,
-            )
-
-        self.app.run_task(
-            f"Réinstallation RetailForce ({arch_label})",
-            lambda: self.app.retailforce.install_or_replace(
-                on_progress=on_progress, architecture=arch,
-            ),
-            on_success=on_success,
-            on_error=on_error,
-            key="retailforce_install",
+        self._set_retailforce_status(
+            f"Mise à jour lancée en administrateur : {name}.", MUTED_TEXT,
+        )
+        self.app.set_status(f"Mise à jour RetailForce {package['version']} lancée.", OK_COLOR)
+        self.app.audit.log_action(
+            "retailforce_update",
+            status="success",
+            details={"package": str(package["folder"]), "exe": name},
         )
 
     def _set_retailforce_status(self, text, color):
@@ -451,35 +465,9 @@ class HomeView(HomeChecksMixin, tk.Frame):
         if self.retailforce_status_label:
             self.retailforce_status_label.configure(fg=color)
 
-    def update_retailforce(self):
-        # PLACEHOLDER : la mise a jour RetailForce n'est pas encore implementee
-        # (script non fourni). On affiche une confirmation puis un message clair
-        # indiquant que la fonctionnalite arrive. Quand le script sera dispo,
-        # remplacer le corps par le vrai pipeline (cf. install_retailforce).
-        try:
-            current = self.app.retailforce.detect_installed()
-        except Exception:
-            current = None
-        version_txt = f" (version actuelle : {current['version']})" if current else ""
-        if not self.app.confirm_action(
-            APP_TITLE,
-            f"Voulez-vous vraiment mettre à jour RetailForce{version_txt} ?\n\n"
-            "La mise à jour conserve la configuration existante et remplace "
-            "uniquement les composants du service fiscal.\n\n"
-            "Continuer ?",
-        ):
-            return
-        # TODO : brancher ici le vrai script de mise a jour RetailForce.
-        self._set_retailforce_status(
-            "Mise à jour RetailForce : fonctionnalité à venir (script non fourni).",
-            WARN_COLOR,
-        )
-        self.app.set_status(
-            "Mise à jour RetailForce : non encore disponible.", WARN_COLOR,
-        )
-        self.app.logger.warn(
-            "Mise à jour RetailForce demandée mais non implémentée (placeholder)."
-        )
+    def set_retailforce_version(self, text):
+        # Affichage neutre (pas de vert / rouge) de la version installee.
+        self.retailforce_version_var.set(text)
 
     def show_bases_menu(self):
         # Menu deroulant listant toutes les bases Vega detectees lors du dernier
@@ -614,134 +602,6 @@ class HomeView(HomeChecksMixin, tk.Frame):
                 method(base_path)
             except Exception:
                 pass
-
-    def _arrow_combo_challenge(self):
-        # 2e confirmation : l'utilisateur doit reproduire au clavier une
-        # combinaison aleatoire de 4 fleches. Empeche les clics accidentels
-        # sur des operations destructives (reinstall RetailForce). Retourne
-        # True si la combinaison est saisie correctement, False sinon.
-        import random
-        directions = [
-            ("Up", "↑"),
-            ("Down", "↓"),
-            ("Left", "←"),
-            ("Right", "→"),
-        ]
-        target = [random.choice(directions) for _ in range(4)]
-        target_keys = [d[0] for d in target]
-        target_symbols = [d[1] for d in target]
-
-        result = {"value": False}
-        progress = {"index": 0}
-
-        dialog = tk.Toplevel(self)
-        try:
-            from ..resources import set_window_icon
-            set_window_icon(dialog)
-        except Exception:
-            pass
-        dialog.title("Confirmation finale")
-        dialog.resizable(False, False)
-        dialog.configure(bg=WINDOW_BG)
-        dialog.transient(self.winfo_toplevel())
-
-        host = tk.Frame(dialog, bg=WINDOW_BG, padx=20, pady=16)
-        host.pack(fill="both", expand=True)
-
-        tk.Label(
-            host,
-            text="Reproduisez la combinaison ci-dessous au clavier",
-            bg=WINDOW_BG,
-            font=("Tahoma", 10, "bold"),
-            fg=ACCENT_BLUE,
-        ).pack(anchor="w")
-        tk.Label(
-            host,
-            text="(touches flèches du clavier — Échap pour annuler)",
-            bg=WINDOW_BG,
-            font=("Tahoma", 8),
-            fg=MUTED_TEXT,
-        ).pack(anchor="w", pady=(0, 12))
-
-        # Affichage des 4 fleches cibles + indicateur de progression.
-        arrows_frame = tk.Frame(host, bg=WINDOW_BG)
-        arrows_frame.pack(pady=8)
-        arrow_labels = []
-        for symbol in target_symbols:
-            lbl = tk.Label(
-                arrows_frame,
-                text=symbol,
-                bg=WHITE_BG,
-                fg="#000000",
-                font=("Segoe UI Symbol", 28, "bold"),
-                width=2,
-                relief="ridge",
-                bd=2,
-                padx=8,
-                pady=4,
-            )
-            lbl.pack(side="left", padx=4)
-            arrow_labels.append(lbl)
-
-        status_var = tk.StringVar(value="En attente...")
-        status_label = tk.Label(
-            host,
-            textvariable=status_var,
-            bg=WINDOW_BG,
-            font=("Tahoma", 9),
-            fg=MUTED_TEXT,
-        )
-        status_label.pack(pady=(14, 0))
-
-        def reset_combo():
-            progress["index"] = 0
-            for lbl in arrow_labels:
-                lbl.configure(bg=WHITE_BG, fg="#000000")
-            status_var.set("Erreur. Recommencez.")
-            status_label.configure(fg=ERROR_COLOR)
-
-        def on_arrow(direction_name):
-            if progress["index"] >= len(target_keys):
-                return
-            expected = target_keys[progress["index"]]
-            if direction_name == expected:
-                # Bonne touche : verdir et avancer.
-                arrow_labels[progress["index"]].configure(bg=OK_COLOR, fg="white")
-                progress["index"] += 1
-                if progress["index"] == len(target_keys):
-                    status_var.set("Combinaison validée.")
-                    status_label.configure(fg=OK_COLOR)
-                    result["value"] = True
-                    dialog.after(500, dialog.destroy)
-                else:
-                    status_var.set(f"Bonne touche ({progress['index']}/{len(target_keys)})")
-                    status_label.configure(fg=OK_COLOR)
-            else:
-                reset_combo()
-
-        for direction_name, _symbol in directions:
-            dialog.bind(f"<KeyPress-{direction_name}>",
-                       lambda _e, d=direction_name: on_arrow(d))
-
-        def cancel(_event=None):
-            result["value"] = False
-            dialog.destroy()
-
-        dialog.protocol("WM_DELETE_WINDOW", cancel)
-        dialog.bind("<Escape>", cancel)
-
-        # Centre la fenetre sur l'app principale.
-        dialog.update_idletasks()
-        parent = self.winfo_toplevel()
-        px, py = parent.winfo_rootx(), parent.winfo_rooty()
-        pw, ph = parent.winfo_width(), parent.winfo_height()
-        dw, dh = dialog.winfo_width(), dialog.winfo_height()
-        dialog.geometry(f"+{px + max((pw - dw) // 2, 0)}+{py + max((ph - dh) // 2, 0)}")
-
-        dialog.grab_set()
-        dialog.focus_force()
-        self.wait_window(dialog)
-        return result["value"]
 
     def _status_row(self, parent, row, label, value, color):
         tk.Label(parent, text=label, bg=WINDOW_BG, font=("Tahoma", 9)).grid(

@@ -56,6 +56,12 @@ VEGA6_CHANNELS = (
     ("VEGA6 BETA", VEGA6_BETA_INDEX_URL),
 )
 VEGA6_GROUPS = tuple(group for group, _url in VEGA6_CHANNELS)
+# Paquets RetailForce (MAJ_RF_<version>.zip) : seul le dossier racine compte,
+# OLD/ (anciennes versions) est ignore comme tout sous-dossier.
+RETAILFORCE_INDEX_URL = "https://telechargement.quatuhore.fr/VEGA6/RF/"
+RETAILFORCE_GROUP = "RetailForce"
+# Groupes dont les .zip sont extraits automatiquement dans <base>\vega.dos\V6.
+V6_EXTRACT_GROUPS = VEGA6_GROUPS + (RETAILFORCE_GROUP,)
 DOWNLOAD_BUFFER_SIZE = 1024 * 1024
 DOWNLOAD_TIMEOUT = 60
 DOWNLOAD_USER_AGENT = "VegaMigrationTool/2.10.1"
